@@ -2933,33 +2933,126 @@ window.addEventListener("resize", () => {
 });
 
 // =============================================================================
-// PWA SERVICE WORKER & 1-TAP ANDROID INSTALL PROMPT
+// PWA SERVICE WORKER & UNIFIED iPHONE / ANDROID INSTALL APP BUTTON
 // =============================================================================
 let deferredInstallPrompt = null;
+
+function isRunningStandalone() {
+  return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
+    || window.navigator.standalone === true;
+}
+
+function getMobilePlatformInfo() {
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isSafari = isIOS && /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  return { isIOS, isAndroid, isSafari };
+}
+
+function updateInstallButtonVisibility() {
+  const installBtn = document.getElementById("install-pwa-btn");
+  if (!installBtn) return;
+
+  // Auto-hide once installed & running as a standalone app, or when testing raw file://
+  if (isRunningStandalone() || window.location.protocol === "file:") {
+    installBtn.classList.add("hidden");
+    return;
+  }
+
+  const { isIOS, isAndroid } = getMobilePlatformInfo();
+  if (deferredInstallPrompt || isIOS || isAndroid) {
+    installBtn.classList.remove("hidden");
+  }
+}
+
+function openInstallModal() {
+  const modal = document.getElementById("install-modal");
+  const body = document.getElementById("install-modal-body");
+  if (!modal || !body) return;
+
+  const { isIOS, isSafari } = getMobilePlatformInfo();
+  const shareSvg = `<span class="install-inline-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></span>`;
+
+  if (isIOS) {
+    body.innerHTML = `
+      <ol class="install-step-list">
+        <li class="install-step-item">
+          <span class="install-step-num">1</span>
+          <div>${isSafari ? "Tap the <strong>Share</strong> icon" : "Open this page in <strong>Safari</strong> (or tap the <strong>Share</strong> icon)"} ${shareSvg} in your browser toolbar.</div>
+        </li>
+        <li class="install-step-item">
+          <span class="install-step-num">2</span>
+          <div>Scroll down and tap <strong>Add to Home Screen</strong>.</div>
+        </li>
+        <li class="install-step-item">
+          <span class="install-step-num">3</span>
+          <div>Tap <strong>Add</strong> in the top right — Powder Hotline now launches full-screen like a native iPhone app!</div>
+        </li>
+      </ol>
+      <div class="install-modal-note">Once launched from your Home Screen, this Install button disappears automatically.</div>
+    `;
+  } else {
+    body.innerHTML = `
+      <ol class="install-step-list">
+        <li class="install-step-item">
+          <span class="install-step-num">1</span>
+          <div>Make sure you're viewing this link in <strong>Chrome</strong> (if opened from a text message, tap <strong>&vellip; &rarr; Open in Chrome</strong> first).</div>
+        </li>
+        <li class="install-step-item">
+          <span class="install-step-num">2</span>
+          <div>Tap the Chrome menu (<strong>&vellip;</strong>) in the top right and select <strong>Add to Home screen</strong> (or <strong>Install app</strong>).</div>
+        </li>
+        <li class="install-step-item">
+          <span class="install-step-num">3</span>
+          <div>Tap <strong>Install</strong> to add the full-screen Powder Hotline app icon to your Home Screen.</div>
+        </li>
+      </ol>
+      <div class="install-modal-note">Once installed, this button hides automatically whenever you launch from your Home Screen.</div>
+    `;
+  }
+
+  modal.classList.remove("hidden");
+}
+
+function closeInstallModal() {
+  const modal = document.getElementById("install-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeInstallModal();
+});
 
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
-  const installBtn = document.getElementById("install-pwa-btn");
-  if (installBtn) installBtn.classList.remove("hidden");
+  updateInstallButtonVisibility();
 });
 
 window.addEventListener("appinstalled", () => {
   deferredInstallPrompt = null;
-  const installBtn = document.getElementById("install-pwa-btn");
-  if (installBtn) installBtn.classList.add("hidden");
+  updateInstallButtonVisibility();
 });
 
 async function triggerPwaInstall() {
-  if (!deferredInstallPrompt) return;
-  deferredInstallPrompt.prompt();
-  try {
-    await deferredInstallPrompt.userChoice;
-  } catch (_) {}
-  deferredInstallPrompt = null;
-  const installBtn = document.getElementById("install-pwa-btn");
-  if (installBtn) installBtn.classList.add("hidden");
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    try {
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice && choice.outcome === "accepted") {
+        deferredInstallPrompt = null;
+        updateInstallButtonVisibility();
+        return;
+      }
+    } catch (_) {}
+    deferredInstallPrompt = null;
+    return;
+  }
+  openInstallModal();
 }
+
+updateInstallButtonVisibility();
 
 if ("serviceWorker" in navigator && (window.location.protocol === "https:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
   window.addEventListener("load", () => {
