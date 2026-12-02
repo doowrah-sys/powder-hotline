@@ -189,13 +189,28 @@
         </div>
       </details>
 
-      <!-- Drawer 2: 48-Hour RRFS 3km High-Res Chart -->
+      <!-- Drawer 2: 48-Hour RRFS 3km Multi-Metric Telemetry Explorer -->
       <details class="drawer" id="chart-drawer" ontoggle="if(this.open) drawChart()">
         <summary>
-          <span class="drawer-title"><span class="dot" style="background:var(--magenta)"></span> 48-Hour NOAA RRFS (3km) Vertical Thermal Profile</span>
-          <span class="drawer-meta"><span>EXPAND HOURLY GRAPH</span> <span class="chevron">&#9654;</span></span>
+          <span class="drawer-title"><span class="dot" style="background:var(--magenta)"></span> 48-Hour NOAA RRFS (3km) Hourly Telemetry Charts</span>
+          <span class="drawer-meta"><span id="chart-drawer-meta">TEMP • SNOW • WIND • SNOW LINE • SKY</span> <span class="chevron">&#9654;</span></span>
         </summary>
         <div class="drawer-body">
+          <div class="chart-controls-bar">
+            <div class="chart-select-wrap">
+              <label class="mobile-select-label" for="chart-metric-select">PLOT</label>
+              <select id="chart-metric-select" class="chart-metric-select" aria-label="Select 48-hour chart metric" onchange="setChartMetric(this.value)">
+                <option value="temp">Temperature Profile (Summit / Mid / Base)</option>
+                <option value="snow">Snowfall Rate &amp; 48h Accumulation</option>
+                <option value="wind">Summit Wind &amp; Gusts (Lift-Hold Watch)</option>
+                <option value="snowline">Snow Line vs. Mountain Elevation</option>
+                <option value="windchill">Wind Chill ("Feels Like")</option>
+                <option value="wetbulb">Snowmaking Wet-Bulb Window</option>
+                <option value="sky">Bluebird Sky, Cloud Cover &amp; Rain/Mix</option>
+              </select>
+            </div>
+            <div class="chart-readout-chip" id="chart-hover-readout">Tap or hover chart to inspect any hour</div>
+          </div>
           <div class="subtitle" id="chart-subtitle" style="margin-bottom:10px;">
             NOAA Rapid Refresh Forecast System (RRFS 3km grid) downscaled across vertical bands &bull; Dashed red line = 32°F
           </div>

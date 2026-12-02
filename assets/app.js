@@ -95,6 +95,9 @@ const DEFAULT_THRESHOLDS = { temp: 28, snowline: 2200, gust: 40, snow: 2 };
 let activeView = "cannon";
 let activeCamPreset = "base";
 let activeTopoLayer = "opentopomap";
+let activeChartMetric = "temp";
+let chartHoverIndex = null;
+let chartMetaCache = null;
 let mockMode = false;
 let weatherFxOverride = "auto";
 let lastLiveFetchAt = 0;
@@ -136,6 +139,9 @@ function loadPreferences() {
     if (["cannon", "waterville", "bretton", "pick"].includes(prefs.activeView)) {
       activeView = prefs.activeView;
     }
+    if (["temp", "snow", "wind", "snowline", "windchill", "wetbulb", "sky"].includes(prefs.chartMetric)) {
+      activeChartMetric = prefs.chartMetric;
+    }
   }
   const th = safeGetLocal(STORAGE_KEYS.THRESHOLDS) || DEFAULT_THRESHOLDS;
   const setVal = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
@@ -158,7 +164,8 @@ function loadPreferences() {
 function savePreferences() {
   safeSetLocal(STORAGE_KEYS.PREFS, {
     topoLayer: activeTopoLayer,
-    activeView: activeView === "sources" ? "cannon" : activeView
+    activeView: activeView === "sources" ? "cannon" : activeView,
+    chartMetric: activeChartMetric
   });
 }
 
@@ -523,7 +530,7 @@ async function fetchAllResortsBatched() {
 
   const commonParams =
     `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
-    + `&hourly=temperature_2m,snowfall,weather_code,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
+    + `&hourly=temperature_2m,dew_point_2m,relative_humidity_2m,precipitation,rain,snowfall,weather_code,cloud_cover,visibility,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&daily=temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max`
     + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=6`;
 
@@ -531,7 +538,7 @@ async function fetchAllResortsBatched() {
   const stdBatchUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&elevation=${elevs}${commonParams}`;
   const rrfsBatchUrl = `https://api.open-meteo.com/v1/gfs?latitude=${lats}&longitude=${lons}&elevation=${elevs}&models=ncep_rrfs_conus`
     + `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
-    + `&hourly=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
+    + `&hourly=temperature_2m,dew_point_2m,relative_humidity_2m,precipitation,rain,snowfall,weather_code,cloud_cover,visibility,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=3`;
 
   // Run NWS (separate host) in parallel with sequential Open-Meteo calls
@@ -2821,15 +2828,81 @@ function renderDataSourcesView() {
   }).join("");
 }
 
+function setChartMetric(metric) {
+  activeChartMetric = metric || "temp";
+  chartHoverIndex = null;
+  savePreferences();
+  const sel = document.getElementById("chart-metric-select");
+  if (sel && sel.value !== activeChartMetric) sel.value = activeChartMetric;
+  drawChart();
+}
+
+// Accurate Wet-Bulb Temperature (°F) using Stull's formula when RH% is available,
+// or dew-point approximation when only dew_point_2m is present.
+function estimateWetBulbF(tempF, dewPointF, rhPct) {
+  if (tempF == null) return null;
+  if (rhPct != null && !isNaN(rhPct)) {
+    const tC = (tempF - 32) * (5 / 9);
+    const rh = Math.max(5, Math.min(100, Number(rhPct)));
+    const twC = tC * Math.atan(0.151977 * Math.pow(rh + 8.313659, 0.5))
+      + Math.atan(tC + rh)
+      - Math.atan(rh - 1.676331)
+      + 0.00391838 * Math.pow(rh, 1.5) * Math.atan(0.023101 * rh)
+      - 4.686035;
+    return twC * (9 / 5) + 32;
+  }
+  if (dewPointF != null && !isNaN(dewPointF)) {
+    return tempF - (tempF - dewPointF) / 3;
+  }
+  return tempF - 1.5;
+}
+
+function formatHourShort(isoStr) {
+  const dt = new Date(isoStr);
+  const hr = dt.getHours();
+  const ampm = hr === 0 ? "12a" : hr < 12 ? `${hr}a` : hr === 12 ? "12p" : `${hr - 12}p`;
+  return dt.toLocaleDateString([], { weekday: "short" }) + " " + ampm;
+}
+
+function initChartInteractionOnce() {
+  const canvas = document.getElementById("tempChart");
+  if (!canvas || canvas.dataset.interactiveBound) return;
+  canvas.dataset.interactiveBound = "1";
+
+  const updateHover = (clientX) => {
+    if (!chartMetaCache) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const { padL, plotW, hours } = chartMetaCache;
+    if (hours < 2 || plotW <= 0) return;
+    const frac = Math.max(0, Math.min(1, (x - padL) / plotW));
+    const idx = Math.round(frac * (hours - 1));
+    if (idx !== chartHoverIndex) {
+      chartHoverIndex = idx;
+      drawChart();
+    }
+  };
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse" || e.buttons > 0) updateHover(e.clientX);
+  });
+  canvas.addEventListener("pointerdown", (e) => updateHover(e.clientX));
+  canvas.addEventListener("pointerleave", () => {
+    if (chartHoverIndex != null) {
+      chartHoverIndex = null;
+      drawChart();
+    }
+  });
+}
+
 function drawChart() {
   const resortKey = (activeView === "pick" || activeView === "sources") ? "cannon" : activeView;
   const dataPack = store[resortKey];
   if (!dataPack) return;
 
-  const resort = dataPack.resort;
-  document.getElementById("chart-subtitle").textContent =
-    `${resort.name} — NOAA RRFS (3km) downscaled to ${resort.elevations[0].feet.toLocaleString()}', ${resort.elevations[1].feet.toLocaleString()}', and ${resort.elevations[2].feet.toLocaleString()}' • Dashed red line = 32°F`;
+  initChartInteractionOnce();
 
+  const resort = dataPack.resort;
   const canvas = document.getElementById("tempChart");
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const rect = canvas.getBoundingClientRect();
@@ -2843,96 +2916,506 @@ function drawChart() {
   const H = rect.height;
   ctx.clearRect(0, 0, W, H);
 
-  const sumSrc = dataPack.elevData.summit.rrfs || dataPack.elevData.summit.gfs;
-  const midSrc = dataPack.elevData.mid.rrfs || dataPack.elevData.mid.gfs;
-  const baseSrc = dataPack.elevData.base.rrfs || dataPack.elevData.base.gfs;
+  const sumPack = dataPack.elevData.summit;
+  const midPack = dataPack.elevData.mid;
+  const basePack = dataPack.elevData.base;
+  const sumSrc = sumPack.rrfs || sumPack.gfs;
+  const midSrc = midPack.rrfs || midPack.gfs;
+  const baseSrc = basePack.rrfs || basePack.gfs;
+  const modelTag = sumPack.rrfs ? "NOAA RRFS (3km)" : "NOAA GFS Seamless";
 
-  const hours = Math.min(48, sumSrc.hourly.time.length);
-  const times = sumSrc.hourly.time.slice(0, hours);
-  const sTemps = sumSrc.hourly.temperature_2m.slice(0, hours);
-  const mTemps = midSrc.hourly.temperature_2m.slice(0, hours);
-  const bTemps = baseSrc.hourly.temperature_2m.slice(0, hours);
+  const rawTimes = sumSrc.hourly.time || [];
+  // Anchor 48-hour window to current hour when possible
+  const nowMs = Date.now() - 30 * 60 * 1000;
+  let startIdx = rawTimes.findIndex((t) => new Date(t).getTime() >= nowMs);
+  if (startIdx < 0) startIdx = 0;
+  if (rawTimes.length > 48) startIdx = Math.min(startIdx, rawTimes.length - 48);
+  const hours = Math.min(48, rawTimes.length - startIdx);
+  if (hours < 2) return;
 
-  const allVals = [...sTemps, ...mTemps, ...bTemps, 32].filter((v) => v != null);
-  const minV = Math.floor((Math.min(...allVals) - 3) / 5) * 5;
-  const maxV = Math.ceil((Math.max(...allVals) + 3) / 5) * 5;
+  const sliceArr = (src, fallbackSrc, field) => {
+    const primary = src && src.hourly && Array.isArray(src.hourly[field]) ? src.hourly[field] : null;
+    const fb = fallbackSrc && fallbackSrc.hourly && Array.isArray(fallbackSrc.hourly[field]) ? fallbackSrc.hourly[field] : null;
+    const arr = primary && primary.some((v) => v != null) ? primary : fb;
+    if (!arr) return new Array(hours).fill(null);
+    return arr.slice(startIdx, startIdx + hours);
+  };
 
-  const isNarrow = W < 520;
-  const padL = 40, padR = 14, padT = isNarrow ? 34 : 24, padB = 28;
+  const times = rawTimes.slice(startIdx, startIdx + hours);
+  const sTemps = sliceArr(sumSrc, sumPack.gfs, "temperature_2m");
+  const mTemps = sliceArr(midSrc, midPack.gfs, "temperature_2m");
+  const bTemps = sliceArr(baseSrc, basePack.gfs, "temperature_2m");
+
+  const isNarrow = W < 540;
+  const padL = activeChartMetric === "snowline" ? 50 : 44;
+  const padR = 14;
+  const padT = isNarrow ? 34 : 26;
+  const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
+  chartMetaCache = { padL, plotW, hours };
 
   const xFor = (i) => padL + (i / (hours - 1)) * plotW;
-  const yFor = (v) => padT + ((maxV - v) / (maxV - minV)) * plotH;
 
-  ctx.strokeStyle = "#273759";
-  ctx.lineWidth = 1;
+  const subtitleEl = document.getElementById("chart-subtitle");
+  const readoutEl = document.getElementById("chart-hover-readout");
+  const metric = activeChartMetric;
+
   ctx.font = `${isNarrow ? 10 : 11}px 'JetBrains Mono', monospace`;
-  ctx.fillStyle = "#94a3b8";
 
-  const stepDeg = (maxV - minV) > 35 ? 10 : 5;
-  for (let v = minV; v <= maxV; v += stepDeg) {
-    const y = yFor(v);
+  function drawGridAndYAxis(minV, maxV, step, fmtTick) {
+    const yFor = (v) => padT + ((maxV - v) / Math.max(1e-6, maxV - minV)) * plotH;
+    ctx.strokeStyle = "#273759";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = "#94a3b8";
+    for (let v = minV; v <= maxV + step * 0.001; v += step) {
+      const y = yFor(v);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.fillText(fmtTick(v), 4, y + 4);
+    }
+    return yFor;
+  }
+
+  function drawXAxis() {
+    const xStep = isNarrow ? 12 : 8;
+    ctx.fillStyle = "#94a3b8";
+    for (let i = 0; i < hours; i += xStep) {
+      const x = xFor(i);
+      const lbl = formatHourShort(times[i]);
+      ctx.fillText(lbl, Math.max(padL, Math.min(W - 60, x - 20)), H - 8);
+    }
+  }
+
+  function drawRefLine(yFor, val, minV, maxV, color, label, dashed = true) {
+    if (val < minV || val > maxV) return;
+    const y = yFor(val);
+    ctx.save();
+    ctx.strokeStyle = color;
+    if (dashed) ctx.setLineDash([5, 5]);
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(padL, y);
     ctx.lineTo(W - padR, y);
     ctx.stroke();
-    ctx.fillText(v + "°", 6, y + 4);
+    ctx.fillStyle = color;
+    ctx.fillText(label, padL + 6, Math.max(padT + 11, y - 5));
+    ctx.restore();
   }
 
-  const y32 = yFor(32);
-  ctx.save();
-  ctx.strokeStyle = "#ff3b5c";
-  ctx.setLineDash([5, 5]);
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(padL, y32);
-  ctx.lineTo(W - padR, y32);
-  ctx.stroke();
-  ctx.fillStyle = "#ff3b5c";
-  ctx.fillText("32°F FREEZE LINE", padL + 8, y32 - 5);
-  ctx.restore();
-
-  const xStep = isNarrow ? 12 : 8;
-  for (let i = 0; i < hours; i += xStep) {
-    const x = xFor(i);
-    const dt = new Date(times[i]);
-    const lbl = dt.toLocaleDateString([], { weekday: "short" }) + " " + dt.getHours() + "h";
-    ctx.fillStyle = "#94a3b8";
-    ctx.fillText(lbl, Math.max(padL, Math.min(W - 58, x - 18)), H - 8);
-  }
-
-  function plotSeries(arr, color) {
+  function plotLine(arr, yFor, color, lineWidth = 2.4, fillAlpha = 0, dashed = false) {
+    ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = lineWidth;
+    if (dashed) ctx.setLineDash([5, 4]);
     ctx.beginPath();
+    let started = false;
+    let firstX = padL, lastX = padL;
     arr.forEach((v, i) => {
-      if (v == null) return;
+      if (v == null || isNaN(v)) return;
       const x = xFor(i), y = yFor(v);
-      if (i === 0) ctx.moveTo(x, y);
+      if (!started) { ctx.moveTo(x, y); firstX = x; started = true; }
       else ctx.lineTo(x, y);
+      lastX = x;
     });
     ctx.stroke();
+    if (fillAlpha > 0 && started) {
+      ctx.setLineDash([]);
+      ctx.lineTo(lastX, padT + plotH);
+      ctx.lineTo(firstX, padT + plotH);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.globalAlpha = fillAlpha;
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
-  plotSeries(bTemps, "#ff7b00");
-  plotSeries(mTemps, "#ff2a85");
-  plotSeries(sTemps, "#00e5ff");
+  function drawLegend(items) {
+    const itemW = isNarrow ? Math.floor((W - padL - 6) / items.length) : 122;
+    let lx = Math.max(padL, W - itemW * items.length - 4);
+    items.forEach((item) => {
+      ctx.fillStyle = item.color;
+      ctx.fillRect(lx, 6, 9, 9);
+      ctx.fillStyle = "#f1f5f9";
+      ctx.fillText(item.label, lx + 13, 14);
+      lx += itemW;
+    });
+  }
 
-  const leg = [
-    { label: `SUM ${resort.elevations[0].feet.toLocaleString()}'`, color: "#00e5ff" },
-    { label: `MID ${resort.elevations[1].feet.toLocaleString()}'`, color: "#ff2a85" },
-    { label: `BASE ${resort.elevations[2].feet.toLocaleString()}'`, color: "#ff7b00" }
-  ];
-  const itemW = isNarrow ? 94 : 114;
-  let lx = Math.max(padL, W - itemW * 3 - 8);
-  leg.forEach((item) => {
-    ctx.fillStyle = item.color;
-    ctx.fillRect(lx, 6, 9, 9);
-    ctx.fillStyle = "#f1f5f9";
-    ctx.fillText(item.label, lx + 13, 14);
-    lx += itemW;
-  });
+  function drawHoverCrosshair(yFor, dots) {
+    if (chartHoverIndex == null || chartHoverIndex < 0 || chartHoverIndex >= hours) return;
+    const hx = xFor(chartHoverIndex);
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(hx, padT);
+    ctx.lineTo(hx, padT + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    dots.forEach(({ val, color }) => {
+      if (val == null || isNaN(val)) return;
+      const hy = yFor(val);
+      ctx.beginPath();
+      ctx.arc(hx, hy, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = "#07101f";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  const hi = chartHoverIndex;
+  const hoverTimeLabel = hi != null ? formatHourShort(times[hi]) : null;
+
+  // ---------------------------------------------------------------------------
+  // MODE 1: VERTICAL TEMPERATURE PROFILE (°F)
+  // ---------------------------------------------------------------------------
+  if (metric === "temp") {
+    const allVals = [...sTemps, ...mTemps, ...bTemps, 32].filter((v) => v != null);
+    const minV = Math.floor((Math.min(...allVals) - 3) / 5) * 5;
+    const maxV = Math.ceil((Math.max(...allVals) + 3) / 5) * 5;
+    const step = (maxV - minV) > 35 ? 10 : 5;
+    const yFor = drawGridAndYAxis(minV, maxV, step, (v) => `${Math.round(v)}°`);
+    drawRefLine(yFor, 32, minV, maxV, "#ff3b5c", "32°F FREEZE LINE");
+    drawXAxis();
+    plotLine(bTemps, yFor, "#ff7b00");
+    plotLine(mTemps, yFor, "#ff2a85");
+    plotLine(sTemps, yFor, "#00e5ff");
+    drawLegend([
+      { label: `SUM ${resort.elevations[0].feet.toLocaleString()}'`, color: "#00e5ff" },
+      { label: `MID ${resort.elevations[1].feet.toLocaleString()}'`, color: "#ff2a85" },
+      { label: `BASE ${resort.elevations[2].feet.toLocaleString()}'`, color: "#ff7b00" }
+    ]);
+    if (hi != null) {
+      drawHoverCrosshair(yFor, [
+        { val: sTemps[hi], color: "#00e5ff" },
+        { val: mTemps[hi], color: "#ff2a85" },
+        { val: bTemps[hi], color: "#ff7b00" }
+      ]);
+      readoutEl.textContent = `${hoverTimeLabel} • Sum ${Math.round(sTemps[hi])}°F • Mid ${Math.round(mTemps[hi])}°F • Base ${Math.round(bTemps[hi])}°F`;
+    } else {
+      const sMin = Math.round(Math.min(...sTemps.filter((v) => v != null)));
+      const sMax = Math.round(Math.max(...sTemps.filter((v) => v != null)));
+      readoutEl.textContent = `48h Summit Range: ${sMin}°F – ${sMax}°F • Hover/tap to inspect`;
+    }
+    subtitleEl.textContent = `${resort.name} — ${modelTag} Temperature downscaled to ${resort.elevations[0].feet.toLocaleString()}', ${resort.elevations[1].feet.toLocaleString()}', and ${resort.elevations[2].feet.toLocaleString()}'`;
+    return;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE 2: SNOWFALL RATE (in/hr bars) & CUMULATIVE 48H ACCUMULATION (in)
+  // ---------------------------------------------------------------------------
+  if (metric === "snow") {
+    const sRate = sliceArr(sumSrc, sumPack.gfs, "snowfall").map((v) => v || 0);
+    const bRate = sliceArr(baseSrc, basePack.gfs, "snowfall").map((v) => v || 0);
+    const sCum = [];
+    const bCum = [];
+    let sAcc = 0, bAcc = 0;
+    for (let i = 0; i < hours; i++) {
+      sAcc += sRate[i];
+      bAcc += bRate[i];
+      sCum.push(sAcc);
+      bCum.push(bAcc);
+    }
+    const maxCum = Math.max(1.5, Math.ceil((sAcc + 0.3) * 2) / 2);
+    const maxRate = Math.max(0.4, Math.max(...sRate));
+    const step = maxCum <= 3 ? 0.5 : maxCum <= 8 ? 1 : maxCum <= 16 ? 2 : 4;
+    const yFor = drawGridAndYAxis(0, maxCum, step, (v) => `${v.toFixed(v % 1 ? 1 : 0)}"`);
+    drawXAxis();
+
+    // Hourly rate bars scaled neatly across the lower 60% of the chart
+    const barW = Math.max(2, (plotW / hours) * 0.68);
+    for (let i = 0; i < hours; i++) {
+      if (sRate[i] <= 0) continue;
+      const bh = (sRate[i] / maxRate) * (plotH * 0.52);
+      const bx = xFor(i) - barW / 2;
+      const by = padT + plotH - bh;
+      ctx.fillStyle = hi === i ? "rgba(0, 245, 160, 0.72)" : "rgba(0, 229, 255, 0.28)";
+      ctx.fillRect(bx, by, barW, bh);
+      ctx.fillStyle = "#00e5ff";
+      ctx.fillRect(bx, by, barW, 2);
+    }
+
+    plotLine(bCum, yFor, "#ff7b00", 2.0, 0, true);
+    plotLine(sCum, yFor, "#00e5ff", 2.6, 0.14);
+    drawLegend([
+      { label: "SUM CUMUL", color: "#00e5ff" },
+      { label: "BASE CUMUL", color: "#ff7b00" },
+      { label: "HOURLY RATE", color: "#38bdf8" }
+    ]);
+
+    if (hi != null) {
+      drawHoverCrosshair(yFor, [
+        { val: sCum[hi], color: "#00e5ff" },
+        { val: bCum[hi], color: "#ff7b00" }
+      ]);
+      readoutEl.textContent = `${hoverTimeLabel} • Rate ${sRate[hi].toFixed(2)}"/h • Cumul: ${sCum[hi].toFixed(1)}" Sum / ${bCum[hi].toFixed(1)}" Base`;
+    } else {
+      readoutEl.textContent = `48h Total: ${sAcc.toFixed(1)}" Summit / ${bAcc.toFixed(1)}" Base • Peak ${Math.max(...sRate).toFixed(2)}"/hr`;
+    }
+    subtitleEl.textContent = `${resort.name} — ${modelTag} Hourly Summit Snowfall Bars + Running 48-Hour Accumulation Curves`;
+    return;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE 3: SUMMIT WIND & GUSTS (LIFT-HOLD WATCH)
+  // ---------------------------------------------------------------------------
+  if (metric === "wind") {
+    const sWind = sliceArr(sumSrc, sumPack.gfs, "wind_speed_10m").map((v) => v || 0);
+    const sGust = sliceArr(sumSrc, sumPack.gfs, "wind_gusts_10m").map((v) => v || 0);
+    const bWind = sliceArr(baseSrc, basePack.gfs, "wind_speed_10m").map((v) => v || 0);
+    const sDir = sliceArr(sumSrc, sumPack.gfs, "wind_direction_10m");
+    const holdTh = parseFloat(document.getElementById("th-gust").value) || 40;
+
+    const peakVal = Math.max(...sGust, ...sWind, holdTh + 8, 35);
+    const maxV = Math.ceil((peakVal + 4) / 10) * 10;
+    const step = maxV > 60 ? 20 : 10;
+    const yFor = drawGridAndYAxis(0, maxV, step, (v) => `${Math.round(v)}`);
+
+    // Shaded wind-hold danger zone above threshold
+    const yHold = yFor(holdTh);
+    ctx.fillStyle = "rgba(255, 59, 92, 0.10)";
+    ctx.fillRect(padL, padT, plotW, Math.max(0, yHold - padT));
+
+    drawRefLine(yFor, holdTh, 0, maxV, "#ff3b5c", `WIND HOLD (${holdTh} MPH)`);
+    drawXAxis();
+    plotLine(bWind, yFor, "#00f5a0", 2.0);
+    plotLine(sWind, yFor, "#ffd166", 2.2);
+    plotLine(sGust, yFor, "#ff2a85", 2.5, 0.12);
+    drawLegend([
+      { label: "SUM GUSTS", color: "#ff2a85" },
+      { label: "SUM WIND", color: "#ffd166" },
+      { label: "BASE WIND", color: "#00f5a0" }
+    ]);
+
+    if (hi != null) {
+      drawHoverCrosshair(yFor, [
+        { val: sGust[hi], color: "#ff2a85" },
+        { val: sWind[hi], color: "#ffd166" },
+        { val: bWind[hi], color: "#00f5a0" }
+      ]);
+      readoutEl.textContent = `${hoverTimeLabel} • ${degToCompass(sDir[hi])} Sum ${Math.round(sWind[hi])} (G ${Math.round(sGust[hi])}) mph • Base ${Math.round(bWind[hi])} mph`;
+    } else {
+      const holdHrs = sGust.filter((g) => g > holdTh).length;
+      readoutEl.textContent = `Peak Summit Gust: ${Math.round(Math.max(...sGust))} mph • Hours >${holdTh} mph: ${holdHrs}h`;
+    }
+    subtitleEl.textContent = `${resort.name} — ${modelTag} Summit Gusts, Sustained Ridge Wind & Base Wind vs. Lift-Hold Trigger`;
+    return;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE 4: SNOW LINE VS. MOUNTAIN ELEVATION (FT)
+  // ---------------------------------------------------------------------------
+  if (metric === "snowline") {
+    const flRaw = sliceArr(sumSrc, sumPack.gfs, "freezing_level_height");
+    const baseElev = resort.elevations[2].feet;
+    const midElev = resort.elevations[1].feet;
+    const sumElev = resort.elevations[0].feet;
+
+    const snowLines = times.map((_, i) => {
+      const flFt = flRaw[i] != null ? mToFt(flRaw[i]) : null;
+      return estimateSnowLineFt(baseElev, bTemps[i] ?? 32, sTemps[i] ?? 26, flFt);
+    });
+
+    const maxV = Math.max(5000, Math.ceil((Math.max(...snowLines, sumElev) + 400) / 1000) * 1000);
+    const minV = 0;
+    const step = maxV > 7000 ? 2000 : 1000;
+    const yFor = drawGridAndYAxis(minV, maxV, step, (v) => `${(v / 1000).toFixed(v % 1000 ? 1 : 0)}k'`);
+
+    // Subtle shaded band showing the skiable vertical (Base -> Summit)
+    const ySum = yFor(sumElev);
+    const yBase = yFor(baseElev);
+    ctx.fillStyle = "rgba(0, 229, 255, 0.07)";
+    ctx.fillRect(padL, ySum, plotW, Math.max(0, yBase - ySum));
+
+    drawRefLine(yFor, sumElev, minV, maxV, "#00e5ff", `SUMMIT ${sumElev.toLocaleString()}'`);
+    drawRefLine(yFor, midElev, minV, maxV, "#ff2a85", `MID ${midElev.toLocaleString()}'`);
+    drawRefLine(yFor, baseElev, minV, maxV, "#ff7b00", `BASE ${baseElev.toLocaleString()}'`);
+    drawXAxis();
+    plotLine(snowLines, yFor, "#ffd166", 2.7, 0.10);
+    drawLegend([
+      { label: "SNOW LINE", color: "#ffd166" },
+      { label: "SUMMIT", color: "#00e5ff" },
+      { label: "BASE", color: "#ff7b00" }
+    ]);
+
+    if (hi != null) {
+      drawHoverCrosshair(yFor, [{ val: snowLines[hi], color: "#ffd166" }]);
+      const sl = snowLines[hi];
+      const zone = sl <= baseElev ? "ALL-MTN SNOW" : sl <= midElev ? "MID & UP SNOW" : sl <= sumElev ? "SUMMIT ONLY" : "ABOVE SUMMIT";
+      readoutEl.textContent = `${hoverTimeLabel} • Snow Line ~${sl.toLocaleString()} ft (${zone})`;
+    } else {
+      const allMtnHrs = snowLines.filter((sl) => sl <= baseElev).length;
+      readoutEl.textContent = `Range: ${Math.min(...snowLines).toLocaleString()}'–${Math.max(...snowLines).toLocaleString()}' • All-Mtn Snow: ${allMtnHrs}/48h`;
+    }
+    subtitleEl.textContent = `${resort.name} — Wet-Bulb Snow Line Elevation (ft) vs. Skiable Vertical Band (${baseElev.toLocaleString()}' – ${sumElev.toLocaleString()}')`;
+    return;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE 5: WIND CHILL / "FEELS LIKE" (°F)
+  // ---------------------------------------------------------------------------
+  if (metric === "windchill") {
+    const sWind = sliceArr(sumSrc, sumPack.gfs, "wind_speed_10m");
+    const mWind = sliceArr(midSrc, midPack.gfs, "wind_speed_10m");
+    const bWind = sliceArr(baseSrc, basePack.gfs, "wind_speed_10m");
+
+    const sWC = sTemps.map((t, i) => (t != null ? windChill(t, sWind[i] || 0) : null));
+    const mWC = mTemps.map((t, i) => (t != null ? windChill(t, mWind[i] || 0) : null));
+    const bWC = bTemps.map((t, i) => (t != null ? windChill(t, bWind[i] || 0) : null));
+
+    const allVals = [...sWC, ...mWC, ...bWC, 0].filter((v) => v != null);
+    const minV = Math.floor((Math.min(...allVals) - 4) / 5) * 5;
+    const maxV = Math.ceil((Math.max(...allVals, 32) + 3) / 5) * 5;
+    const step = (maxV - minV) > 40 ? 10 : 5;
+    const yFor = drawGridAndYAxis(minV, maxV, step, (v) => `${Math.round(v)}°`);
+    drawRefLine(yFor, 32, minV, maxV, "rgba(148,163,184,0.65)", "32°F FREEZING");
+    drawRefLine(yFor, 0, minV, maxV, "#ff3b5c", "0°F EXTREME COLD");
+    drawXAxis();
+    plotLine(bWC, yFor, "#ff7b00");
+    plotLine(mWC, yFor, "#ff2a85");
+    plotLine(sWC, yFor, "#00e5ff");
+    drawLegend([
+      { label: "SUM FEELS", color: "#00e5ff" },
+      { label: "MID FEELS", color: "#ff2a85" },
+      { label: "BASE FEELS", color: "#ff7b00" }
+    ]);
+
+    if (hi != null) {
+      drawHoverCrosshair(yFor, [
+        { val: sWC[hi], color: "#00e5ff" },
+        { val: mWC[hi], color: "#ff2a85" },
+        { val: bWC[hi], color: "#ff7b00" }
+      ]);
+      readoutEl.textContent = `${hoverTimeLabel} • Feels Like: Sum ${Math.round(sWC[hi])}°F • Mid ${Math.round(mWC[hi])}°F • Base ${Math.round(bWC[hi])}°F`;
+    } else {
+      const coldest = Math.round(Math.min(...sWC.filter((v) => v != null)));
+      readoutEl.textContent = `Coldest 48h Summit Wind Chill: ${coldest}°F • Dress for ridge winds`;
+    }
+    subtitleEl.textContent = `${resort.name} — ${modelTag} Apparent Wind Chill Across Summit, Mid-Mountain & Base`;
+    return;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE 6: SNOWMAKING WET-BULB WINDOW (°F)
+  // ---------------------------------------------------------------------------
+  if (metric === "wetbulb") {
+    const sDew = sliceArr(sumSrc, sumPack.gfs, "dew_point_2m");
+    const mDew = sliceArr(midSrc, midPack.gfs, "dew_point_2m");
+    const bDew = sliceArr(baseSrc, basePack.gfs, "dew_point_2m");
+    const sRh = sliceArr(sumSrc, sumPack.gfs, "relative_humidity_2m");
+    const mRh = sliceArr(midSrc, midPack.gfs, "relative_humidity_2m");
+    const bRh = sliceArr(baseSrc, basePack.gfs, "relative_humidity_2m");
+
+    const sWB = sTemps.map((t, i) => estimateWetBulbF(t, sDew[i], sRh[i]));
+    const mWB = mTemps.map((t, i) => estimateWetBulbF(t, mDew[i], mRh[i]));
+    const bWB = bTemps.map((t, i) => estimateWetBulbF(t, bDew[i], bRh[i]));
+
+    const allVals = [...sWB, ...mWB, ...bWB, 28, 32].filter((v) => v != null);
+    const minV = Math.floor((Math.min(...allVals) - 3) / 5) * 5;
+    const maxV = Math.ceil((Math.max(...allVals) + 3) / 5) * 5;
+    const step = (maxV - minV) > 35 ? 10 : 5;
+    const yFor = drawGridAndYAxis(minV, maxV, step, (v) => `${Math.round(v)}°`);
+
+    // Shaded prime snowmaking zone (<= 28°F wet-bulb)
+    const y28 = Math.max(padT, Math.min(padT + plotH, yFor(28)));
+    ctx.fillStyle = "rgba(0, 245, 160, 0.09)";
+    ctx.fillRect(padL, y28, plotW, Math.max(0, padT + plotH - y28));
+
+    drawRefLine(yFor, 28, minV, maxV, "#00f5a0", "28°F PRIME SNOWMAKING");
+    drawRefLine(yFor, 30, minV, maxV, "#ffd166", "30°F MARGINAL");
+    drawXAxis();
+    plotLine(bWB, yFor, "#ff7b00");
+    plotLine(mWB, yFor, "#ff2a85");
+    plotLine(sWB, yFor, "#00e5ff");
+    drawLegend([
+      { label: "SUM WET-BULB", color: "#00e5ff" },
+      { label: "MID WET-BULB", color: "#ff2a85" },
+      { label: "BASE WET-BULB", color: "#ff7b00" }
+    ]);
+
+    if (hi != null) {
+      drawHoverCrosshair(yFor, [
+        { val: sWB[hi], color: "#00e5ff" },
+        { val: mWB[hi], color: "#ff2a85" },
+        { val: bWB[hi], color: "#ff7b00" }
+      ]);
+      const baseStatus = bWB[hi] <= 28 ? "PRIME" : bWB[hi] <= 30 ? "MARGINAL" : "OFF";
+      readoutEl.textContent = `${hoverTimeLabel} • Wet-Bulb: Sum ${Math.round(sWB[hi])}°F • Base ${Math.round(bWB[hi])}°F (${baseStatus})`;
+    } else {
+      const basePrime = bWB.filter((v) => v != null && v <= 28).length;
+      const sumPrime = sWB.filter((v) => v != null && v <= 28).length;
+      readoutEl.textContent = `Prime Snowmaking (≤28° WB): ${sumPrime}/48h Summit • ${basePrime}/48h Base`;
+    }
+    subtitleEl.textContent = `${resort.name} — True Wet-Bulb Temperature (Temp + Dew Point / Humidity) for Snowgun Efficiency`;
+    return;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE 7: BLUEBIRD SKY, CLOUD COVER % & RAIN/MIX RISK
+  // ---------------------------------------------------------------------------
+  const clouds = sliceArr(sumSrc, sumPack.gfs, "cloud_cover");
+  const snowArr = sliceArr(sumSrc, sumPack.gfs, "snowfall").map((v) => v || 0);
+  const rainArr = sliceArr(sumSrc, sumPack.gfs, "rain").map((v) => v || 0);
+  const precipArr = sliceArr(sumSrc, sumPack.gfs, "precipitation").map((v) => v || 0);
+  const visArr = sliceArr(sumSrc, sumPack.gfs, "visibility");
+  const hasClouds = clouds.some((v) => v != null);
+
+  const cloudVals = hasClouds
+    ? clouds.map((v) => (v != null ? v : 50))
+    : snowArr.map((sn, i) => (sn > 0 || precipArr[i] > 0 ? 95 : 40));
+
+  const yFor = drawGridAndYAxis(0, 100, 25, (v) => `${Math.round(v)}%`);
+
+  // Shaded Golden Bluebird Zone (<= 25% cloud cover)
+  const yBlue = yFor(25);
+  ctx.fillStyle = "rgba(255, 209, 102, 0.11)";
+  ctx.fillRect(padL, yBlue, plotW, Math.max(0, padT + plotH - yBlue));
+  drawRefLine(yFor, 25, 0, 100, "#ffd166", "BLUEBIRD WINDOW (<25% CLOUDS)");
+  drawXAxis();
+
+  plotLine(cloudVals, yFor, "#7dd3fc", 2.4, 0.18);
+
+  // Overlay snow (cyan) and rain/mix (red/orange) hourly indicator pills along bottom axis
+  const tickW = Math.max(3, (plotW / hours) * 0.72);
+  let snowHrs = 0, rainMixHrs = 0;
+  for (let i = 0; i < hours; i++) {
+    const isRain = rainArr[i] > 0 || (precipArr[i] > 0.005 && (sTemps[i] ?? 28) > 32);
+    const isSnow = snowArr[i] > 0;
+    if (isRain) {
+      rainMixHrs++;
+      ctx.fillStyle = isSnow ? "#ff7b00" : "#ff3b5c";
+      ctx.fillRect(xFor(i) - tickW / 2, padT + plotH - 9, tickW, 9);
+    } else if (isSnow) {
+      snowHrs++;
+      ctx.fillStyle = "#00e5ff";
+      ctx.fillRect(xFor(i) - tickW / 2, padT + plotH - 7, tickW, 7);
+    }
+  }
+
+  drawLegend([
+    { label: "CLOUDS %", color: "#7dd3fc" },
+    { label: "SNOW HR", color: "#00e5ff" },
+    { label: "RAIN/MIX", color: "#ff3b5c" }
+  ]);
+
+  if (hi != null) {
+    drawHoverCrosshair(yFor, [{ val: cloudVals[hi], color: "#7dd3fc" }]);
+    const visMi = visArr[hi] != null ? ` • Vis ${(visArr[hi] / 1609.34).toFixed(1)} mi` : "";
+    const pNote = rainArr[hi] > 0 ? " • RAIN/MIX" : snowArr[hi] > 0 ? ` • SNOW ${snowArr[hi].toFixed(2)}"/h` : cloudVals[hi] <= 25 ? " • BLUEBIRD" : "";
+    readoutEl.textContent = `${hoverTimeLabel} • Clouds ${Math.round(cloudVals[hi])}%${visMi}${pNote}`;
+  } else {
+    const blueHrs = cloudVals.filter((c) => c <= 25).length;
+    readoutEl.textContent = `Bluebird (<25%): ${blueHrs}h • Snow: ${snowHrs}h • Rain/Mix: ${rainMixHrs}h${hasClouds ? "" : " (Refresh for live cloud %)"}`;
+  }
+  subtitleEl.textContent = `${resort.name} — ${modelTag} Summit Cloud Cover %, Bluebird Windows & Hourly Snow vs. Rain/Mix Markers`;
 }
 
 window.addEventListener("resize", () => {
@@ -3072,6 +3555,8 @@ if ("serviceWorker" in navigator && (window.location.protocol === "https:" || wi
 // =============================================================================
 loadPreferences();
 syncTopoButtons();
+const chartSelInit = document.getElementById("chart-metric-select");
+if (chartSelInit) chartSelInit.value = activeChartMetric;
 if (weatherFxOverride !== "auto") {
   const sel = document.getElementById("fx-preview-select");
   if (sel) sel.value = weatherFxOverride;

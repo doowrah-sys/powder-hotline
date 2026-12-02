@@ -20,9 +20,15 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
     hourlyTimes.push(`${fmtDate(d)}T${pad2(d.getHours())}:00`);
   }
 
-  function makeSeries(baseTemp, amp, snowPerHr, windBase, gustBase, windDir, flBaseM) {
+  function makeSeries(baseTemp, amp, snowPerHr, windBase, gustBase, windDir, flBaseM, baseRh = 82) {
     const temps = [];
+    const dews = [];
+    const rhs = [];
     const snows = [];
+    const rains = [];
+    const precips = [];
+    const clouds = [];
+    const vis = [];
     const codes = [];
     const fls = [];
     const winds = [];
@@ -31,21 +37,35 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
     for (let h = 0; h < hourlyTimes.length; h++) {
       const diurnal = Math.sin(((h - 6) / 24) * Math.PI * 2) * amp;
       const t = Math.round((baseTemp + diurnal) * 10) / 10;
-      const sn = h < 18 ? snowPerHr : (h >= 36 && h < 54 ? snowPerHr * 0.6 : 0);
+      const sn = h < 18 ? snowPerHr * (0.65 + 0.55 * Math.sin((h / 18) * Math.PI)) : (h >= 34 && h < 46 ? snowPerHr * 0.5 : 0);
+      const rn = (t > 33 && h >= 22 && h < 26) ? 0.04 : 0;
+      const pr = Math.round((sn * 0.1 + rn) * 100) / 100;
+      const cc = sn > 0 ? Math.min(100, Math.round(82 + Math.sin(h * 0.3) * 16))
+        : (h >= 20 && h < 32 ? Math.max(8, Math.round(18 + Math.sin(h * 0.45) * 14)) : Math.round(52 + Math.sin(h * 0.35) * 28));
+      const rh = Math.max(42, Math.min(98, Math.round(baseRh - (100 - cc) * 0.28)));
+      const dew = Math.round((t - ((100 - rh) / 5) * 1.8) * 10) / 10;
+      const visibilityM = sn > 0.2 ? 1200 : sn > 0 ? 3600 : cc < 30 ? 24000 : 14000;
+
       temps.push(t);
+      dews.push(dew);
+      rhs.push(rh);
       snows.push(Math.round(sn * 100) / 100);
-      codes.push(sn > 0.15 ? 75 : sn > 0 ? 73 : 2);
+      rains.push(rn);
+      precips.push(pr);
+      clouds.push(cc);
+      vis.push(visibilityM);
+      codes.push(sn > 0.18 ? 75 : sn > 0 ? 73 : cc < 25 ? 0 : 2);
       fls.push(Math.round(flBaseM + diurnal * 45));
-      winds.push(Math.round(windBase + Math.sin(h * 0.4) * 4));
-      gusts.push(Math.round(gustBase + Math.sin(h * 0.4) * 6));
+      winds.push(Math.max(4, Math.round(windBase + Math.sin(h * 0.35) * 6)));
+      gusts.push(Math.max(8, Math.round(gustBase + Math.sin(h * 0.35) * 9)));
       dirs.push(windDir);
     }
-    return { temps, snows, codes, fls, winds, gusts, dirs };
+    return { temps, dews, rhs, snows, rains, precips, clouds, vis, codes, fls, winds, gusts, dirs };
   }
 
   function makeBand(cfg) {
     const s = makeSeries(
-      cfg.curTemp, cfg.amp || 4.5, cfg.snowRate, cfg.wind, cfg.gust, cfg.windDir, cfg.flM
+      cfg.curTemp, cfg.amp || 4.5, cfg.snowRate, cfg.wind, cfg.gust, cfg.windDir, cfg.flM, cfg.rh
     );
     const current = {
       temperature_2m: cfg.curTemp,
@@ -60,18 +80,25 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
       wind_gusts_10m: cfg.gust,
       wind_direction_10m: cfg.windDir
     };
+    const hourlyBlock = {
+      time: hourlyTimes,
+      temperature_2m: s.temps,
+      dew_point_2m: s.dews,
+      relative_humidity_2m: s.rhs,
+      precipitation: s.precips,
+      rain: s.rains,
+      snowfall: s.snows,
+      weather_code: s.codes,
+      cloud_cover: s.clouds,
+      visibility: s.vis,
+      freezing_level_height: s.fls,
+      wind_speed_10m: s.winds,
+      wind_gusts_10m: s.gusts,
+      wind_direction_10m: s.dirs
+    };
     const gfs = {
       current,
-      hourly: {
-        time: hourlyTimes,
-        temperature_2m: s.temps,
-        snowfall: s.snows,
-        weather_code: s.codes,
-        freezing_level_height: s.fls,
-        wind_speed_10m: s.winds,
-        wind_gusts_10m: s.gusts,
-        wind_direction_10m: s.dirs
-      },
+      hourly: hourlyBlock,
       daily: {
         time: dailyTimes,
         temperature_2m_min: cfg.dMin,
@@ -84,18 +111,7 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
     };
     const rrfs = {
       current,
-      hourly: {
-        time: hourlyTimes,
-        temperature_2m: s.temps,
-        dew_point_2m: s.temps.map((t) => Math.round((t - 4) * 10) / 10),
-        precipitation: s.snows.map((v) => Math.round(v * 0.1 * 100) / 100),
-        snowfall: s.snows,
-        weather_code: s.codes,
-        freezing_level_height: s.fls,
-        wind_speed_10m: s.winds,
-        wind_gusts_10m: s.gusts,
-        wind_direction_10m: s.dirs
-      }
+      hourly: hourlyBlock
     };
     return { rrfsUrl: "mock://rrfs", gfsUrl: "mock://gfs", rrfs, gfs };
   }
