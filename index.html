@@ -45,6 +45,7 @@
       </div>
       <div class="controls">
         <span id="overall-status" class="status-pill status-watch">SYNCING...</span>
+        <button class="secondary-btn hidden" id="install-pwa-btn" onclick="triggerPwaInstall()">+ Install App</button>
         <button class="primary-btn" id="refresh-btn" onclick="handleManualRefresh()">Refresh All Peaks</button>
       </div>
     </header>
@@ -319,7 +320,7 @@
             </div>
             <div class="method-card">
               <h3>Android (Chrome)</h3>
-              <p>Open the hosted link in <strong>Chrome</strong>, tap the menu (<strong>&vellip;</strong>), and select <strong>Install app</strong> or <strong>Add to Home screen</strong>. Works offline with your last synced forecast.</p>
+              <p>Open the hosted link directly in <strong>Chrome</strong> (not inside a text/email preview), then tap the <strong>+ Install App</strong> button in the header — or tap <strong>&vellip; &rarr; Add to Home screen &rarr; Install</strong>.</p>
             </div>
           </div>
         </div>

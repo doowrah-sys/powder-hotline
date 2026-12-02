@@ -2933,8 +2933,34 @@ window.addEventListener("resize", () => {
 });
 
 // =============================================================================
-// PWA SERVICE WORKER REGISTRATION (HTTPS / localhost only — skipped on file://)
+// PWA SERVICE WORKER & 1-TAP ANDROID INSTALL PROMPT
 // =============================================================================
+let deferredInstallPrompt = null;
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  const installBtn = document.getElementById("install-pwa-btn");
+  if (installBtn) installBtn.classList.remove("hidden");
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  const installBtn = document.getElementById("install-pwa-btn");
+  if (installBtn) installBtn.classList.add("hidden");
+});
+
+async function triggerPwaInstall() {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  try {
+    await deferredInstallPrompt.userChoice;
+  } catch (_) {}
+  deferredInstallPrompt = null;
+  const installBtn = document.getElementById("install-pwa-btn");
+  if (installBtn) installBtn.classList.add("hidden");
+}
+
 if ("serviceWorker" in navigator && (window.location.protocol === "https:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
