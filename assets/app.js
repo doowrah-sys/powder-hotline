@@ -1,0 +1,2957 @@
+/* =============================================================================
+ * HARWOOD WHITE MOUNTAIN POWDER HOTLINE — ALPINE TELEMETRY & 3D WEATHER ENGINE
+ * Local file:// compatible + GitHub Pages / PWA ready
+ * ============================================================================= */
+
+const RESORTS = {
+  cannon: {
+    id: "cannon",
+    name: "Cannon Mountain",
+    shortName: "Cannon Mtn",
+    region: "Franconia Notch, NH",
+    viewerUphillDeg: 200,
+    trailMapUrl: "https://www.cannonmt.com/trail-map",
+    summitCoords: { lat: 44.1566, lon: -71.6988 },
+    baseCoords:   { lat: 44.1765, lon: -71.7010 },
+    demSpan:      { lat: 0.032, lon: 0.042 },
+    windShelterBonus: 0,
+    geoFeatures: {
+      peaks: [
+        { name: "CANNON SUMMIT 4,080'", lat: 44.1566, lon: -71.6988, color: "#00e5ff", type: "peak" },
+        { name: "MITTERSILL 3,650'",    lat: 44.1628, lon: -71.7165, color: "#7dd3fc", type: "peak" },
+        { name: "PEABODY BASE 1,900'",  lat: 44.1767, lon: -71.7013, color: "#ff7b00", type: "base" },
+        { name: "TRAM BASE",            lat: 44.1755, lon: -71.6897, color: "#ffd166", type: "base" }
+      ]
+    },
+    elevations: [
+      { id: "summit", name: "Summit Peak",  feet: 4080, meters: 1244, accent: "#00e5ff" },
+      { id: "mid",    name: "Mid-Mountain", feet: 3000, meters: 914,  accent: "#ff2a85" },
+      { id: "base",   name: "Peabody Base", feet: 1900, meters: 579,  accent: "#ff7b00" }
+    ]
+  },
+  waterville: {
+    id: "waterville",
+    name: "Waterville Valley",
+    shortName: "Waterville Valley",
+    region: "Mt. Tecumseh, NH",
+    viewerUphillDeg: 315,
+    trailMapUrl: "https://www.waterville.com/maps",
+    summitCoords: { lat: 43.9658, lon: -71.5292 },
+    baseCoords:   { lat: 43.9612, lon: -71.5220 },
+    demSpan:      { lat: 0.034, lon: 0.044 },
+    windShelterBonus: 3,
+    geoFeatures: {
+      peaks: [
+        { name: "MT. TECUMSEH 4,004'", lat: 43.9650, lon: -71.5280, color: "#00e5ff", type: "peak" },
+        { name: "GREEN PEAK 3,150'",   lat: 43.9545, lon: -71.5255, color: "#7dd3fc", type: "peak" },
+        { name: "HIGH COUNTRY RIDGE",  lat: 43.9672, lon: -71.5335, color: "#a5f3fc", type: "peak" },
+        { name: "VALLEY BASE 1,820'",  lat: 43.9615, lon: -71.5222, color: "#ff7b00", type: "base" }
+      ]
+    },
+    elevations: [
+      { id: "summit", name: "Tecumseh Peak", feet: 4004, meters: 1220, accent: "#00e5ff" },
+      { id: "mid",    name: "Sunburst Mid",  feet: 2900, meters: 884,  accent: "#ff2a85" },
+      { id: "base",   name: "Base Area",     feet: 1820, meters: 555,  accent: "#ff7b00" }
+    ]
+  },
+  bretton: {
+    id: "bretton",
+    name: "Bretton Woods",
+    shortName: "Bretton Woods",
+    region: "Crawford Notch / Rosebrook, NH",
+    viewerUphillDeg: 215,
+    trailMapUrl: "https://www.brettonwoods.com/plan-visit/maps/",
+    summitCoords: { lat: 44.2428, lon: -71.4703 },
+    baseCoords:   { lat: 44.2592, lon: -71.4602 },
+    demSpan:      { lat: 0.036, lon: 0.048 },
+    windShelterBonus: 6,
+    geoFeatures: {
+      peaks: [
+        { name: "ROSEBROOK SUMMIT 3,100'", lat: 44.2428, lon: -71.4703, color: "#00e5ff", type: "peak" },
+        { name: "WEST MOUNTAIN 2,950'",    lat: 44.2505, lon: -71.4795, color: "#7dd3fc", type: "peak" },
+        { name: "MT. STICKNEY 2,550'",     lat: 44.2373, lon: -71.4577, color: "#a5f3fc", type: "peak" },
+        { name: "SKI BASE LODGE 1,600'",   lat: 44.2592, lon: -71.4602, color: "#ff7b00", type: "base" }
+      ]
+    },
+    elevations: [
+      { id: "summit", name: "Rosebrook Summit", feet: 3100, meters: 945, accent: "#00e5ff" },
+      { id: "mid",    name: "Mid-Mountain",     feet: 2350, meters: 716, accent: "#ff2a85" },
+      { id: "base",   name: "Base Lodge",       feet: 1600, meters: 488, accent: "#ff7b00" }
+    ]
+  }
+};
+
+const STORAGE_KEYS = {
+  WEATHER_CACHE: "powder_hotline_weather_v2",
+  THRESHOLDS: "powder_hotline_thresholds_v1",
+  PREFS: "powder_hotline_prefs_v1"
+};
+const CACHE_TTL_MS = 20 * 60 * 1000;      // 20-minute client cache (prevents 429s during testing)
+const SNAPSHOT_MAX_AGE_MS = 90 * 60 * 1000; // Prefer hosted data/telemetry.json if <= 90 min old
+const REFRESH_COOLDOWN_MS = 60 * 1000;    // 60-second cooldown between manual live refreshes
+
+const DEFAULT_THRESHOLDS = { temp: 28, snowline: 2200, gust: 40, snow: 2 };
+
+let activeView = "cannon";
+let activeCamPreset = "base";
+let activeTopoLayer = "opentopomap";
+let mockMode = false;
+let weatherFxOverride = "auto";
+let lastLiveFetchAt = 0;
+let lastSyncTimestamp = 0;
+let lastSyncSource = "init";
+let cooldownTimer = null;
+let renderSeqId = 0;
+
+let store = { cannon: null, waterville: null, bretton: null };
+const demCache = {};
+const topoTextureCache = {}; // ONLY stores complete, verified topo textures (never partial/fallback)
+let scene3D = null;
+let atmosphereFX = null;
+
+// =============================================================================
+// STORAGE & PREFERENCE HELPERS
+// =============================================================================
+function safeGetLocal(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function safeSetLocal(key, val) {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch (_) {}
+}
+
+function loadPreferences() {
+  const prefs = safeGetLocal(STORAGE_KEYS.PREFS);
+  if (prefs) {
+    if (prefs.topoLayer === "opentopomap" || prefs.topoLayer === "usgs") {
+      activeTopoLayer = prefs.topoLayer;
+    }
+    if (["cannon", "waterville", "bretton", "pick"].includes(prefs.activeView)) {
+      activeView = prefs.activeView;
+    }
+  }
+  const th = safeGetLocal(STORAGE_KEYS.THRESHOLDS) || DEFAULT_THRESHOLDS;
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
+  setVal("th-temp", th.temp);
+  setVal("th-snowline", th.snowline);
+  setVal("th-gust", th.gust);
+  setVal("th-snow", th.snow);
+
+  // URL overrides (?mock=1, ?fx=heavy_snow, ?resort=waterville)
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mock") === "1" || params.get("mock") === "true") mockMode = true;
+    const fx = params.get("fx");
+    if (fx) weatherFxOverride = fx;
+    const r = params.get("resort");
+    if (["cannon", "waterville", "bretton", "pick", "sources"].includes(r)) activeView = r;
+  } catch (_) {}
+}
+
+function savePreferences() {
+  safeSetLocal(STORAGE_KEYS.PREFS, {
+    topoLayer: activeTopoLayer,
+    activeView: activeView === "sources" ? "cannon" : activeView
+  });
+}
+
+function onThresholdChange() {
+  const th = {
+    temp: parseFloat(document.getElementById("th-temp").value) || DEFAULT_THRESHOLDS.temp,
+    snowline: parseFloat(document.getElementById("th-snowline").value) || DEFAULT_THRESHOLDS.snowline,
+    gust: parseFloat(document.getElementById("th-gust").value) || DEFAULT_THRESHOLDS.gust,
+    snow: parseFloat(document.getElementById("th-snow").value) || DEFAULT_THRESHOLDS.snow
+  };
+  safeSetLocal(STORAGE_KEYS.THRESHOLDS, th);
+  renderCurrentView();
+}
+
+function resetThresholds() {
+  document.getElementById("th-temp").value = DEFAULT_THRESHOLDS.temp;
+  document.getElementById("th-snowline").value = DEFAULT_THRESHOLDS.snowline;
+  document.getElementById("th-gust").value = DEFAULT_THRESHOLDS.gust;
+  document.getElementById("th-snow").value = DEFAULT_THRESHOLDS.snow;
+  onThresholdChange();
+}
+
+// =============================================================================
+// INDEXEDDB TOPO TEXTURE CACHE (Persistent across reloads, safe on file://)
+// =============================================================================
+const TOPO_DB_NAME = "PowderHotlineTopoDB";
+const TOPO_STORE_NAME = "textures";
+const TOPO_DB_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+function openTopoDB() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") return reject(new Error("No IDB"));
+    try {
+      const req = indexedDB.open(TOPO_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(TOPO_STORE_NAME)) {
+          req.result.createObjectStore(TOPO_STORE_NAME, { keyPath: "key" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+async function getCachedTopoDataUrl(key) {
+  try {
+    const db = await openTopoDB();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(TOPO_STORE_NAME, "readonly");
+      const req = tx.objectStore(TOPO_STORE_NAME).get(key);
+      req.onsuccess = () => {
+        const rec = req.result;
+        if (rec && rec.dataUrl && (Date.now() - rec.savedAt) < TOPO_DB_TTL_MS) {
+          resolve(rec.dataUrl);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+async function putCachedTopoDataUrl(key, dataUrl) {
+  try {
+    const db = await openTopoDB();
+    await new Promise((resolve) => {
+      const tx = db.transaction(TOPO_STORE_NAME, "readwrite");
+      tx.objectStore(TOPO_STORE_NAME).put({ key, dataUrl, savedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch (_) {}
+}
+
+async function clearLocalCaches() {
+  try { localStorage.removeItem(STORAGE_KEYS.WEATHER_CACHE); } catch (_) {}
+  Object.keys(topoTextureCache).forEach((k) => {
+    if (topoTextureCache[k] && topoTextureCache[k].dispose) topoTextureCache[k].dispose();
+    delete topoTextureCache[k];
+  });
+  try {
+    const db = await openTopoDB();
+    await new Promise((resolve) => {
+      const tx = db.transaction(TOPO_STORE_NAME, "readwrite");
+      tx.objectStore(TOPO_STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch (_) {}
+  updateSyncBadge("CLEARED", "is-stale");
+  alert("Cleared cached weather and topo textures. Click Refresh All Peaks to re-fetch.");
+}
+
+// =============================================================================
+// METEOROLOGY & WEATHER CLASSIFICATION HELPERS
+// =============================================================================
+function mToFt(m) { return m * 3.28084; }
+
+function windChill(tempF, windMph) {
+  if (tempF > 50 || windMph <= 3) return tempF;
+  return 35.74 + 0.6215 * tempF - 35.75 * Math.pow(windMph, 0.16) + 0.4275 * tempF * Math.pow(windMph, 0.16);
+}
+
+function degToCompass(deg) {
+  if (deg == null || isNaN(deg)) return "—";
+  const dirs = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+  return dirs[Math.round(deg / 22.5) % 16];
+}
+
+function classifyWeatherState(cur) {
+  const code = cur && cur.weather_code != null ? Number(cur.weather_code) : null;
+  const tempF = cur && cur.temperature_2m != null ? Number(cur.temperature_2m) : 32;
+  const precip = cur && cur.precipitation != null ? Number(cur.precipitation) : 0;
+  const snow = cur && cur.snowfall != null ? Number(cur.snowfall) : 0;
+  const rain = ((cur && cur.rain != null ? Number(cur.rain) : 0) + (cur && cur.showers != null ? Number(cur.showers) : 0));
+  const clouds = cur && cur.cloud_cover != null ? Number(cur.cloud_cover) : null;
+
+  if (code != null) {
+    if ([95, 96, 99].includes(code)) {
+      return { sky: "storm", precipType: tempF <= 32 ? "sleet" : "rain", label: tempF <= 32 ? "THUNDERSLEET / HAIL" : "THUNDERSTORM", color: "#ff2a85", rate: "HEAVY" };
+    }
+    if ([56, 57, 66, 67, 68, 69, 79, 83, 84].includes(code)) {
+      return { sky: "overcast", precipType: "sleet", label: "SLEET / FREEZING MIX", color: "#ff7b00", rate: [57, 67, 69, 84].includes(code) ? "HEAVY" : "ACTIVE" };
+    }
+    if ([71, 73, 75, 77, 85, 86].includes(code)) {
+      const isHeavy = [75, 86].includes(code);
+      const isLight = [71, 77, 85].includes(code);
+      return { sky: "overcast", precipType: "snow", label: isHeavy ? "HEAVY SNOW" : isLight ? "LIGHT SNOW" : "SNOWING", color: "#00e5ff", rate: isHeavy ? "HEAVY" : isLight ? "LIGHT" : "MOD" };
+    }
+    if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) {
+      if (tempF <= 30) {
+        return { sky: "overcast", precipType: "sleet", label: "FREEZING RAIN / SLEET", color: "#ff7b00", rate: "ACTIVE" };
+      }
+      const isHeavy = [65, 82].includes(code);
+      const isLight = [51, 53, 61, 80].includes(code);
+      return { sky: "overcast", precipType: "rain", label: isHeavy ? "HEAVY RAIN" : isLight ? "LIGHT RAIN / DRIZZLE" : "RAINING", color: "#38bdf8", rate: isHeavy ? "HEAVY" : isLight ? "LIGHT" : "MOD" };
+    }
+    if ([45, 48].includes(code)) {
+      return { sky: "fog", precipType: "none", label: code === 48 ? "RIME FOG / IN CLOUD" : "SUMMIT FOG", color: "#94a3b8", rate: "DRY" };
+    }
+  }
+
+  if (snow > 0 && rain > 0) {
+    return { sky: "overcast", precipType: "sleet", label: "WINTRY MIX / SLEET", color: "#ff7b00", rate: "ACTIVE" };
+  }
+  if (snow > 0 || (precip > 0.005 && tempF <= 30)) {
+    return { sky: "overcast", precipType: "snow", label: snow >= 0.25 ? "HEAVY SNOW" : "SNOW SHOWERS", color: "#00e5ff", rate: snow >= 0.25 ? "HEAVY" : snow >= 0.08 ? "MOD" : "LIGHT" };
+  }
+  if (rain > 0 || (precip > 0.005 && tempF > 32)) {
+    return { sky: "overcast", precipType: "rain", label: "RAIN SHOWERS", color: "#38bdf8", rate: rain >= 0.08 ? "HEAVY" : "LIGHT" };
+  }
+  if (precip > 0.005 && tempF > 30 && tempF <= 32) {
+    return { sky: "overcast", precipType: "sleet", label: "SLEET / MIX", color: "#ff7b00", rate: "LIGHT" };
+  }
+
+  if (code === 0 || (code == null && clouds != null && clouds < 20)) {
+    return { sky: "clear", precipType: "none", label: "BLUEBIRD / CLEAR", color: "#ffd166", rate: "DRY" };
+  }
+  if (code === 1 || (code == null && clouds != null && clouds < 45)) {
+    return { sky: "mostly_clear", precipType: "none", label: "MOSTLY SUNNY", color: "#ffd166", rate: "DRY" };
+  }
+  if (code === 2 || (code == null && clouds != null && clouds < 75)) {
+    return { sky: "partly_cloudy", precipType: "none", label: "PARTLY CLOUDY", color: "#7dd3fc", rate: "DRY" };
+  }
+  return { sky: "overcast", precipType: "none", label: "OVERCAST / DRY", color: "#94a3b8", rate: "DRY" };
+}
+
+function getPreviewWeatherState(fxKey) {
+  const map = {
+    heavy_snow:    { sky: "overcast", precipType: "snow",  label: "HEAVY SNOW (PREVIEW)",       color: "#00e5ff", rate: "HEAVY" },
+    snow:          { sky: "overcast", precipType: "snow",  label: "SNOWING (PREVIEW)",          color: "#00e5ff", rate: "MOD" },
+    light_snow:    { sky: "overcast", precipType: "snow",  label: "LIGHT SNOW (PREVIEW)",       color: "#00e5ff", rate: "LIGHT" },
+    bluebird:      { sky: "clear",    precipType: "none",  label: "BLUEBIRD / CLEAR (PREVIEW)", color: "#ffd166", rate: "DRY" },
+    partly_cloudy: { sky: "partly_cloudy", precipType: "none", label: "PARTLY CLOUDY (PREVIEW)", color: "#7dd3fc", rate: "DRY" },
+    fog:           { sky: "fog",      precipType: "none",  label: "SUMMIT FOG (PREVIEW)",       color: "#94a3b8", rate: "DRY" },
+    sleet:         { sky: "overcast", precipType: "sleet", label: "SLEET / MIX (PREVIEW)",      color: "#ff7b00", rate: "HEAVY" },
+    rain:          { sky: "overcast", precipType: "rain",  label: "RAIN SHOWERS (PREVIEW)",     color: "#38bdf8", rate: "HEAVY" },
+    storm:         { sky: "storm",    precipType: "rain",  label: "THUNDERSTORM (PREVIEW)",     color: "#ff2a85", rate: "HEAVY" }
+  };
+  return map[fxKey] || null;
+}
+
+function renderSkyIconSvg(wx, x, y, scale = 1) {
+  const s = scale;
+  if (wx.sky === "clear" || wx.sky === "mostly_clear") {
+    const rays = Array.from({ length: 8 }, (_, k) =>
+      `<line x1="0" y1="-15" x2="0" y2="-11" stroke="#ffd166" stroke-width="2.2" stroke-linecap="round" transform="rotate(${k * 45})" />`
+    ).join("");
+    const smallCloud = wx.sky === "mostly_clear"
+      ? `<path d="M 2,8 H 15 A 4,4 0 0 0 15,0 A 5.5,5.5 0 0 0 4.5,-1 A 4,4 0 0 0 2,8 Z" fill="#e2e8f0" opacity="0.92" />`
+      : "";
+    return `
+      <g transform="translate(${x}, ${y}) scale(${s})">
+        <g class="sky-sun-rays">${rays}</g>
+        <circle cx="0" cy="0" r="8" fill="#ffd166" stroke="#ff7b00" stroke-width="1.5" />
+        ${smallCloud}
+      </g>`;
+  }
+  if (wx.sky === "partly_cloudy") {
+    return `
+      <g transform="translate(${x}, ${y}) scale(${s})">
+        <g class="sky-sun-rays">
+          <line x1="-5" y1="-16" x2="-5" y2="-12" stroke="#ffd166" stroke-width="2" stroke-linecap="round" />
+          <line x1="-15" y1="-6" x2="-11" y2="-6" stroke="#ffd166" stroke-width="2" stroke-linecap="round" />
+          <line x1="-12" y1="-13" x2="-9" y2="-10" stroke="#ffd166" stroke-width="2" stroke-linecap="round" />
+        </g>
+        <circle cx="-5" cy="-5" r="6.5" fill="#ffd166" />
+        <g class="sky-cloud-drift">
+          <path d="M -9,9 H 11 A 5,5 0 0 0 11,-1 A 7,7 0 0 0 -2,-2.5 A 5,5 0 0 0 -9,9 Z" fill="#cbd5e1" stroke="#0f172a" stroke-width="1" />
+        </g>
+      </g>`;
+  }
+
+  const cloudFill = wx.precipType === "snow" ? "#e0f2fe" : wx.precipType === "sleet" ? "#fed7aa" : "#94a3b8";
+  let precipMarks = "";
+  if (wx.precipType === "snow") {
+    precipMarks = `
+      <circle cx="-6" cy="13" r="1.8" fill="#00e5ff" />
+      <circle cx="0"  cy="16" r="1.8" fill="#ffffff" />
+      <circle cx="6"  cy="13" r="1.8" fill="#00e5ff" />`;
+  } else if (wx.precipType === "sleet") {
+    precipMarks = `
+      <line x1="-6" y1="11" x2="-8" y2="16" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" />
+      <polygon points="0,11 -2.3,14 0,17 2.3,14" fill="#ff7b00" />
+      <line x1="6" y1="11" x2="4" y2="16" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" />`;
+  } else if (wx.precipType === "rain") {
+    precipMarks = `
+      <line x1="-6" y1="11" x2="-8" y2="17" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" />
+      <line x1="0"  y1="11" x2="-2" y2="17" stroke="#00e5ff" stroke-width="1.8" stroke-linecap="round" />
+      <line x1="6"  y1="11" x2="4"  y2="17" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" />`;
+  } else if (wx.sky === "fog") {
+    precipMarks = `
+      <line x1="-9" y1="12" x2="9" y2="12" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" />
+      <line x1="-7" y1="16" x2="7" y2="16" stroke="#64748b" stroke-width="1.8" stroke-linecap="round" />`;
+  }
+
+  return `
+    <g transform="translate(${x}, ${y}) scale(${s})">
+      <g class="sky-cloud-drift">
+        <path d="M -11,8 H 11 A 5.5,5.5 0 0 0 11,-3 A 7.5,7.5 0 0 0 -3,-4.5 A 5.5,5.5 0 0 0 -11,8 Z" fill="${cloudFill}" />
+      </g>
+      ${precipMarks}
+    </g>`;
+}
+
+function getWindIntensityStyle(speedMph, gustMph) {
+  const peak = Math.max(speedMph || 0, (gustMph || 0) * 0.85);
+  if (peak >= 45 || (gustMph || 0) >= 48) return { color: "#ff2a85", label: "EXTREME / HOLD", scale: 1.32 };
+  if (peak >= 35 || (gustMph || 0) >= 38) return { color: "#ff7b00", label: "STRONG RIDGE", scale: 1.22 };
+  if (peak >= 23) return { color: "#ffd166", label: "BREEZY", scale: 1.12 };
+  if (peak >= 12) return { color: "#00e5ff", label: "MODERATE", scale: 1.02 };
+  return { color: "#00f5a0", label: "LIGHT / CALM", scale: 0.92 };
+}
+
+function estimateSnowLineFt(baseElevFt, baseTempF, summitTempF, freezingLevelFt) {
+  if (freezingLevelFt && !isNaN(freezingLevelFt)) {
+    return Math.max(0, Math.round(freezingLevelFt - 900));
+  }
+  if (summitTempF <= 28 && baseTempF <= 31) return Math.max(800, baseElevFt - 600);
+  if (summitTempF > 34) return 4800;
+  const lapse = (baseTempF - summitTempF) / 2.0;
+  if (lapse <= 0.5) return summitTempF <= 32 ? baseElevFt : 4500;
+  const ftTo32 = ((baseTempF - 32) / lapse) * 1000;
+  return Math.max(0, Math.round(baseElevFt + ftTo32 - 500));
+}
+
+// =============================================================================
+// RESILIENT FETCH, CACHING & STATIC SNAPSHOT PIPELINE (ZERO-429 ARCHITECTURE)
+// =============================================================================
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opts, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Respects Retry-After and avoids cascading retries on HTTP 429
+async function fetchJsonWithRetry(url, timeoutMs = 9000, retries = 1, headers = {}) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const resp = await fetchWithTimeout(url, { headers }, timeoutMs);
+      if (resp.status === 429) {
+        const err = new Error("HTTP 429 (Rate limit active — using cache or wait 60s)");
+        err.isRateLimit = true;
+        throw err;
+      }
+      if (resp.status >= 500 && attempt < retries) {
+        const jitter = 900 + Math.random() * 500;
+        await new Promise((r) => setTimeout(r, jitter * (attempt + 1)));
+        continue;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
+    } catch (err) {
+      if (err.isRateLimit || attempt === retries) throw err;
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
+  }
+  return null;
+}
+
+// Uses pre-baked NWS GYX grid URLs (cuts 18 NWS requests down to 5 deduplicated requests)
+async function fetchAllNWSForecasts() {
+  const headers = { "User-Agent": "HarwoodPowderHotline/5.0 (family-weather-app)" };
+  const staticMeta = window.STATIC_NWS_META || {};
+  const urlPromiseMap = new Map();
+
+  function fetchForecastUrlOnce(url) {
+    if (!urlPromiseMap.has(url)) {
+      urlPromiseMap.set(
+        url,
+        fetchJsonWithRetry(url, 7000, 1, headers)
+          .then((j) => (j && j.properties && Array.isArray(j.properties.periods) ? j.properties.periods : []))
+          .catch(() => null)
+      );
+    }
+    return urlPromiseMap.get(url);
+  }
+
+  const resortKeys = ["cannon", "waterville", "bretton"];
+  const results = {};
+
+  await Promise.all(resortKeys.map(async (rk) => {
+    const meta = staticMeta[rk];
+    if (meta && meta.summit && meta.base) {
+      const [sumPeriods, basePeriods] = await Promise.all([
+        fetchForecastUrlOnce(meta.summit.forecastUrl),
+        fetchForecastUrlOnce(meta.base.forecastUrl)
+      ]);
+      results[rk] = {
+        nwsSum: sumPeriods ? { ...meta.summit, periods: sumPeriods } : null,
+        nwsBase: basePeriods ? { ...meta.base, periods: basePeriods } : null
+      };
+    } else {
+      results[rk] = { nwsSum: null, nwsBase: null };
+    }
+  }));
+
+  return results;
+}
+
+async function fetchAllResortsBatched() {
+  const resortKeys = ["cannon", "waterville", "bretton"];
+  const slots = [];
+  resortKeys.forEach((rk) => {
+    const resort = RESORTS[rk];
+    resort.elevations.forEach((el) => slots.push({ resortKey: rk, resort, el }));
+  });
+
+  const lats = slots.map((s) => s.resort.summitCoords.lat).join(",");
+  const lons = slots.map((s) => s.resort.summitCoords.lon).join(",");
+  const elevs = slots.map((s) => s.el.meters).join(",");
+
+  const commonParams =
+    `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
+    + `&hourly=temperature_2m,snowfall,weather_code,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
+    + `&daily=temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max`
+    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=6`;
+
+  const gfsBatchUrl = `https://api.open-meteo.com/v1/gfs?latitude=${lats}&longitude=${lons}&elevation=${elevs}&models=gfs_seamless${commonParams}`;
+  const stdBatchUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&elevation=${elevs}${commonParams}`;
+  const rrfsBatchUrl = `https://api.open-meteo.com/v1/gfs?latitude=${lats}&longitude=${lons}&elevation=${elevs}&models=ncep_rrfs_conus`
+    + `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
+    + `&hourly=temperature_2m,dew_point_2m,precipitation,snowfall,weather_code,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
+    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=3`;
+
+  // Run NWS (separate host) in parallel with sequential Open-Meteo calls
+  const nwsPromise = fetchAllNWSForecasts();
+
+  let gfsArray = null;
+  let rateLimited = false;
+  try {
+    gfsArray = await fetchJsonWithRetry(gfsBatchUrl, 9000, 1);
+  } catch (err) {
+    if (err.isRateLimit) {
+      rateLimited = true;
+      throw err;
+    }
+  }
+
+  if (!rateLimited && (!Array.isArray(gfsArray) || gfsArray.length !== slots.length)) {
+    gfsArray = await fetchJsonWithRetry(stdBatchUrl, 9000, 1);
+  }
+
+  if (!Array.isArray(gfsArray) || gfsArray.length !== slots.length) {
+    throw new Error("Open-Meteo GFS feed returned incomplete payload");
+  }
+
+  // Gentle 300ms spacing before RRFS batch
+  await new Promise((r) => setTimeout(r, 300));
+  const rrfsArray = await fetchJsonWithRetry(rrfsBatchUrl, 8500, 0).catch(() => null);
+  const nwsResults = await nwsPromise;
+
+  const packs = {};
+  resortKeys.forEach((rk) => {
+    packs[rk] = {
+      resort: RESORTS[rk],
+      nwsSummit: nwsResults[rk].nwsSum,
+      nwsBase: nwsResults[rk].nwsBase,
+      elevData: {}
+    };
+  });
+
+  slots.forEach((slot, idx) => {
+    const gfsItem = gfsArray[idx];
+    const rrfsItem = Array.isArray(rrfsArray) ? rrfsArray[idx] : null;
+    if (!gfsItem || !gfsItem.daily || !gfsItem.hourly) {
+      throw new Error(`Model feed unavailable for ${slot.resort.shortName}`);
+    }
+    const hasValidRrfs = !!(
+      rrfsItem &&
+      rrfsItem.hourly &&
+      Array.isArray(rrfsItem.hourly.temperature_2m) &&
+      rrfsItem.hourly.temperature_2m.some((v) => v != null) &&
+      rrfsItem.current &&
+      rrfsItem.current.temperature_2m != null
+    );
+    packs[slot.resortKey].elevData[slot.el.id] = {
+      rrfsUrl: rrfsBatchUrl,
+      gfsUrl: gfsBatchUrl,
+      rrfs: hasValidRrfs ? rrfsItem : null,
+      gfs: gfsItem
+    };
+  });
+
+  return packs;
+}
+
+// Re-attach RESORTS objects when hydrating from JSON/localStorage
+function hydratePacks(rawPacks) {
+  const out = {};
+  ["cannon", "waterville", "bretton"].forEach((rk) => {
+    if (rawPacks && rawPacks[rk]) {
+      out[rk] = { ...rawPacks[rk], resort: RESORTS[rk] };
+    }
+  });
+  return (out.cannon && out.waterville && out.bretton) ? out : null;
+}
+
+function serializePacksForCache(packs) {
+  const slim = {};
+  ["cannon", "waterville", "bretton"].forEach((rk) => {
+    if (packs[rk]) {
+      slim[rk] = {
+        nwsSummit: packs[rk].nwsSummit,
+        nwsBase: packs[rk].nwsBase,
+        elevData: packs[rk].elevData
+      };
+    }
+  });
+  return slim;
+}
+
+async function tryLoadHostedSnapshot() {
+  // file:// browsers block fetch('./data/telemetry.json'), so only attempt over http/https
+  if (window.location.protocol === "file:") return null;
+  try {
+    const resp = await fetchWithTimeout("./data/telemetry.json?t=" + Math.floor(Date.now() / 60000), {}, 3500);
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    const packs = hydratePacks(json.packs);
+    if (!packs || !json.generatedAt) return null;
+    return { packs, generatedAt: json.generatedAt };
+  } catch (_) {
+    return null;
+  }
+}
+
+function updateSyncBadge(text, cssClass) {
+  const pill = document.getElementById("cache-status-pill");
+  if (!pill) return;
+  pill.textContent = text;
+  pill.className = `cache-pill ${cssClass || ""}`;
+}
+
+function formatSyncTime(ts) {
+  const d = new Date(ts);
+  const ageMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
+  const timeStr = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    + " (" + d.toLocaleDateString([], { month: "short", day: "numeric" }) + ")";
+  return ageMin === 0 ? `${timeStr} • just now` : `${timeStr} • ${ageMin}m ago`;
+}
+
+function startRefreshCooldown() {
+  lastLiveFetchAt = Date.now();
+  const btn = document.getElementById("refresh-btn");
+  if (cooldownTimer) clearInterval(cooldownTimer);
+  const tick = () => {
+    const rem = Math.ceil((REFRESH_COOLDOWN_MS - (Date.now() - lastLiveFetchAt)) / 1000);
+    if (rem > 0) {
+      btn.disabled = true;
+      btn.textContent = `Refresh (${rem}s)`;
+    } else {
+      clearInterval(cooldownTimer);
+      cooldownTimer = null;
+      btn.disabled = false;
+      btn.textContent = "Refresh All Peaks";
+    }
+  };
+  tick();
+  cooldownTimer = setInterval(tick, 1000);
+}
+
+function applyPacksAndRender(packs, ts, sourceLabel, badgeClass) {
+  store.cannon = packs.cannon;
+  store.waterville = packs.waterville;
+  store.bretton = packs.bretton;
+  lastSyncTimestamp = ts;
+  lastSyncSource = sourceLabel;
+  updateSyncBadge(sourceLabel, badgeClass);
+  document.getElementById("last-updated").textContent = "SYNC: " + formatSyncTime(ts);
+  renderCurrentView();
+}
+
+async function loadAllData({ forceLive = false } = {}) {
+  const btn = document.getElementById("refresh-btn");
+  const mockBtn = document.getElementById("toggle-mock-btn");
+  if (mockBtn) {
+    mockBtn.textContent = mockMode ? "Disable Mock Mode (Go Live)" : "Enable Mock Mode (0 API Calls)";
+  }
+
+  // 1. Mock / Dev Snapshot Mode -> 0 network requests!
+  if (mockMode && typeof window.buildMockTelemetryPacks === "function") {
+    const mockPacks = window.buildMockTelemetryPacks(RESORTS);
+    applyPacksAndRender(mockPacks, Date.now(), "MOCK DATA", "is-mock");
+    return;
+  }
+
+  // 2. LocalStorage cache check (for fast zero-429 reloads!)
+  const cached = safeGetLocal(STORAGE_KEYS.WEATHER_CACHE);
+  const cachedPacks = cached ? hydratePacks(cached.packs) : null;
+  const cacheAge = cached && cached.savedAt ? (Date.now() - cached.savedAt) : Infinity;
+
+  if (!forceLive) {
+    // 2a. Hosted static telemetry.json snapshot (preferred when deployed on GitHub Pages)
+    const snap = await tryLoadHostedSnapshot();
+    if (snap && (Date.now() - snap.generatedAt) <= SNAPSHOT_MAX_AGE_MS) {
+      applyPacksAndRender(snap.packs, snap.generatedAt, "SNAPSHOT", "is-live");
+      safeSetLocal(STORAGE_KEYS.WEATHER_CACHE, {
+        savedAt: snap.generatedAt,
+        packs: serializePacksForCache(snap.packs)
+      });
+      return;
+    }
+
+    // 2b. Fresh localStorage cache (<= 20 min)
+    if (cachedPacks && cacheAge <= CACHE_TTL_MS) {
+      applyPacksAndRender(cachedPacks, cached.savedAt, "CACHED", "is-cached");
+      return;
+    }
+  }
+
+  // 3. Live upstream fetch
+  btn.disabled = true;
+  btn.textContent = "SYNCING 3 PEAKS...";
+
+  try {
+    const packs = await fetchAllResortsBatched();
+    const now = Date.now();
+    safeSetLocal(STORAGE_KEYS.WEATHER_CACHE, {
+      savedAt: now,
+      packs: serializePacksForCache(packs)
+    });
+    applyPacksAndRender(packs, now, "LIVE", "is-live");
+    startRefreshCooldown();
+  } catch (err) {
+    // Graceful fallback: show last valid cache rather than an empty error screen!
+    if (cachedPacks) {
+      applyPacksAndRender(cachedPacks, cached.savedAt, "STALE CACHE", "is-stale");
+      document.getElementById("alert-headline").textContent =
+        "Showing Cached Forecast (" + err.message + ")";
+      document.getElementById("alert-detail").textContent =
+        "Live weather server is temporarily rate-limiting or busy. Cached mountain telemetry remains active below.";
+    } else {
+      updateSyncBadge("ERROR", "is-stale");
+      document.getElementById("alert-headline").textContent = "Sync Error: " + err.message;
+      document.getElementById("alert-detail").textContent =
+        "Upstream weather server temporarily busy. Wait 60s to retry, or open Info & Test Tools to enable Mock Mode.";
+    }
+    btn.disabled = false;
+    btn.textContent = "Refresh All Peaks";
+  }
+}
+
+function handleManualRefresh(bypassCooldown = false) {
+  if (mockMode) {
+    mockMode = false;
+  }
+  const elapsed = Date.now() - lastLiveFetchAt;
+  if (!bypassCooldown && lastLiveFetchAt > 0 && elapsed < REFRESH_COOLDOWN_MS) {
+    return;
+  }
+  loadAllData({ forceLive: true });
+}
+
+function toggleMockMode() {
+  mockMode = !mockMode;
+  loadAllData({ forceLive: false });
+}
+
+function setWeatherFxOverride(fxKey, jumpToMountain = false) {
+  weatherFxOverride = fxKey || "auto";
+  const sel = document.getElementById("fx-preview-select");
+  if (sel) sel.value = weatherFxOverride;
+  const exitBtn = document.getElementById("exit-fx-preview-btn");
+  if (exitBtn) exitBtn.classList.toggle("hidden", weatherFxOverride === "auto");
+
+  if (jumpToMountain && (activeView === "sources" || activeView === "pick")) {
+    switchView("cannon");
+  } else {
+    renderCurrentView();
+  }
+}
+
+// =============================================================================
+// VIEW & LAYER NAVIGATION
+// =============================================================================
+function switchView(viewId) {
+  activeView = viewId;
+  savePreferences();
+
+  if (["cannon", "waterville", "bretton"].includes(viewId)) {
+    activeCamPreset = "base";
+    ["iso", "base", "top", "side"].forEach((id) => {
+      const b = document.getElementById("cam-" + id);
+      if (b) b.classList.toggle("active", id === "base");
+    });
+  }
+  ["cannon", "waterville", "bretton", "pick", "sources"].forEach((id) => {
+    const btn = document.getElementById("tab-" + id);
+    if (btn) btn.classList.toggle("active", id === viewId);
+  });
+
+  document.getElementById("resort-view").classList.toggle("hidden", viewId === "pick" || viewId === "sources");
+  document.getElementById("pick-view").classList.toggle("hidden", viewId !== "pick");
+  document.getElementById("sources-view").classList.toggle("hidden", viewId !== "sources");
+
+  renderCurrentView();
+}
+
+function setTopoLayer(layer) {
+  if (layer !== "opentopomap" && layer !== "usgs") return;
+  activeTopoLayer = layer;
+  savePreferences();
+  syncTopoButtons();
+  if (activeView !== "pick" && activeView !== "sources" && store[activeView]) {
+    renderMountainProfileOverlay(store[activeView]);
+  }
+}
+
+function syncTopoButtons() {
+  const otmBtn = document.getElementById("topo-opentopomap");
+  const usgsBtn = document.getElementById("topo-usgs");
+  if (otmBtn) otmBtn.classList.toggle("active", activeTopoLayer === "opentopomap");
+  if (usgsBtn) usgsBtn.classList.toggle("active", activeTopoLayer === "usgs");
+}
+
+// =============================================================================
+// IMMERSIVE FULL-VIEWPORT ATMOSPHERE ENGINE (SKY, CLOUDS, SNOW, RAIN, FOG, SUN)
+// Fills the entire blank sky & depth of the 3D topo window!
+// =============================================================================
+function createAtmosphereEngine() {
+  const wrap = document.getElementById("mountain-profile-container");
+  const bgCanvas = document.getElementById("atmosphere-fx-canvas");
+  const fgCanvas = document.getElementById("atmosphere-fg-canvas");
+  if (!wrap || !bgCanvas || !fgCanvas) return null;
+
+  const bgCtx = bgCanvas.getContext("2d");
+  const fgCtx = fgCanvas.getContext("2d");
+
+  let width = wrap.clientWidth || 960;
+  let height = 415;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  let state = {
+    sky: "partly_cloudy",
+    precipType: "none",
+    rate: "DRY",
+    windSpeed: 14,
+    windScreenX: 0.4 // -1..+1 horizontal screen drift from wind
+  };
+
+  let bgParticles = [];
+  let fgParticles = [];
+  let clouds = [];
+  let flashAlpha = 0;
+  let nextFlashIn = 4.5;
+  let elapsed = 0;
+
+  function syncSize() {
+    const mount = document.getElementById("terrain-3d-mount");
+    width = (mount && mount.clientWidth) || wrap.clientWidth || 960;
+    height = (mount && mount.clientHeight) || 415;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    [bgCanvas, fgCanvas].forEach((c) => {
+      c.width = Math.max(1, Math.round(width * dpr));
+      c.height = Math.max(1, Math.round(height * dpr));
+    });
+  }
+
+  function rebuildParticles() {
+    bgParticles = [];
+    fgParticles = [];
+    clouds = [];
+
+    const isMobile = width <= 640;
+    const densityScale = isMobile ? 0.68 : 1.0;
+
+    // 1. Volumetric drifting sky clouds across the upper blank space
+    let cloudCount = 0;
+    if (state.sky === "mostly_clear") cloudCount = 3;
+    else if (state.sky === "partly_cloudy") cloudCount = 7;
+    else if (state.sky === "overcast" || state.sky === "storm" || state.precipType !== "none") cloudCount = 11;
+    else if (state.sky === "fog") cloudCount = 14;
+
+    for (let i = 0; i < cloudCount; i++) {
+      const isFog = state.sky === "fog";
+      clouds.push({
+        x: Math.random() * (width + 320) - 160,
+        y: isFog
+          ? height * (0.08 + Math.random() * 0.72)
+          : height * (0.04 + Math.random() * 0.36),
+        rx: (isFog ? 130 : 85) + Math.random() * 145,
+        ry: (isFog ? 44 : 26) + Math.random() * 38,
+        speed: (8 + Math.random() * 16) * (0.6 + state.windSpeed / 30),
+        alpha: isFog
+          ? 0.14 + Math.random() * 0.14
+          : state.sky === "mostly_clear"
+            ? 0.10 + Math.random() * 0.08
+            : state.sky === "partly_cloudy"
+              ? 0.14 + Math.random() * 0.12
+              : 0.20 + Math.random() * 0.16,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    // 2. Full-viewport snow, sleet, or rain particles (far background + near foreground)
+    if (state.precipType === "snow") {
+      const bgCount = Math.round((state.rate === "HEAVY" ? 130 : state.rate === "MOD" ? 80 : 45) * densityScale);
+      const fgCount = Math.round((state.rate === "HEAVY" ? 95 : state.rate === "MOD" ? 55 : 30) * densityScale);
+
+      for (let i = 0; i < bgCount; i++) {
+        bgParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          r: 1.0 + Math.random() * 1.8,
+          vy: 24 + Math.random() * 34,
+          swayAmp: 12 + Math.random() * 20,
+          swayFreq: 0.7 + Math.random() * 1.4,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.32 + Math.random() * 0.42
+        });
+      }
+      for (let i = 0; i < fgCount; i++) {
+        fgParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          r: 2.0 + Math.random() * 3.4,
+          vy: 42 + Math.random() * 58,
+          swayAmp: 18 + Math.random() * 28,
+          swayFreq: 0.9 + Math.random() * 1.6,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.55 + Math.random() * 0.40,
+          tint: i % 4 === 0 ? "#b8f2ff" : "#ffffff"
+        });
+      }
+    } else if (state.precipType === "rain") {
+      const bgCount = Math.round((state.rate === "HEAVY" ? 110 : state.rate === "MOD" ? 70 : 42) * densityScale);
+      const fgCount = Math.round((state.rate === "HEAVY" ? 75 : state.rate === "MOD" ? 45 : 26) * densityScale);
+      for (let i = 0; i < bgCount; i++) {
+        bgParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          len: 10 + Math.random() * 12,
+          vy: 290 + Math.random() * 180,
+          alpha: 0.24 + Math.random() * 0.24
+        });
+      }
+      for (let i = 0; i < fgCount; i++) {
+        fgParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          len: 16 + Math.random() * 18,
+          vy: 420 + Math.random() * 220,
+          alpha: 0.38 + Math.random() * 0.34
+        });
+      }
+    } else if (state.precipType === "sleet") {
+      const bgCount = Math.round(75 * densityScale);
+      const fgCount = Math.round(55 * densityScale);
+      for (let i = 0; i < bgCount; i++) {
+        bgParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          kind: i % 2 === 0 ? "pellet" : "streak",
+          r: 1.4 + Math.random() * 1.5,
+          len: 10 + Math.random() * 8,
+          vy: 190 + Math.random() * 140,
+          alpha: 0.35 + Math.random() * 0.3
+        });
+      }
+      for (let i = 0; i < fgCount; i++) {
+        fgParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          kind: i % 2 === 0 ? "pellet" : "streak",
+          r: 2.0 + Math.random() * 1.8,
+          len: 13 + Math.random() * 10,
+          vy: 260 + Math.random() * 160,
+          alpha: 0.55 + Math.random() * 0.35
+        });
+      }
+    } else if (state.sky === "clear" || state.sky === "mostly_clear") {
+      // Subtle twinkling high-altitude alpine diamond dust / sun glints in the clear sky
+      const glintCount = Math.round(28 * densityScale);
+      for (let i = 0; i < glintCount; i++) {
+        bgParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height * 0.65,
+          r: 0.9 + Math.random() * 1.6,
+          phase: Math.random() * Math.PI * 2,
+          freq: 1.2 + Math.random() * 2.2
+        });
+      }
+    }
+  }
+
+  function configure(wx, windSpeedMph, windDirFromDeg) {
+    state.sky = wx.sky || "overcast";
+    state.precipType = wx.precipType || "none";
+    state.rate = wx.rate || "DRY";
+    state.windSpeed = Math.max(4, windSpeedMph || 12);
+
+    // Map meteorological wind blow-to direction to gentle horizontal screen drift (-1..1)
+    const blowToRad = (((windDirFromDeg + 180) % 360) * Math.PI) / 180;
+    state.windScreenX = Math.sin(blowToRad) * Math.min(1.6, 0.35 + state.windSpeed / 26);
+
+    // Apply sky CSS backdrop class to the entire stage window
+    const skyClass = state.precipType === "snow"
+      ? "sky-snow"
+      : state.precipType === "sleet"
+        ? "sky-sleet"
+        : state.precipType === "rain"
+          ? (state.sky === "storm" ? "sky-storm" : "sky-rain")
+          : `sky-${state.sky}`;
+
+    wrap.className = `mountain-canvas-wrap ${skyClass}`;
+    syncSize();
+    rebuildParticles();
+  }
+
+  function drawSunBackdrop(ctx) {
+    const sunX = width * 0.70;
+    const sunY = height * 0.20;
+    const pulse = 1 + Math.sin(elapsed * 0.9) * 0.04;
+    const outerR = Math.min(width, height) * 0.42 * pulse;
+
+    // Wide atmospheric sunlit glow filling upper sky
+    const halo = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, outerR);
+    halo.addColorStop(0, "rgba(255, 240, 180, 0.55)");
+    halo.addColorStop(0.22, "rgba(255, 209, 102, 0.24)");
+    halo.addColorStop(0.55, "rgba(56, 189, 248, 0.08)");
+    halo.addColorStop(1, "rgba(14, 42, 84, 0)");
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle slowly rotating sunbeams
+    ctx.save();
+    ctx.translate(sunX, sunY);
+    ctx.rotate(elapsed * 0.04);
+    const rayCount = 10;
+    for (let i = 0; i < rayCount; i++) {
+      ctx.rotate((Math.PI * 2) / rayCount);
+      const grad = ctx.createLinearGradient(0, 0, outerR * 0.9, 0);
+      grad.addColorStop(0, "rgba(255, 224, 130, 0.14)");
+      grad.addColorStop(1, "rgba(255, 224, 130, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -3);
+      ctx.lineTo(outerR * 0.9, -18);
+      ctx.lineTo(outerR * 0.9, 18);
+      ctx.lineTo(0, 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Glowing solar disc
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 16, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 244, 204, 0.85)";
+    ctx.fill();
+  }
+
+  function drawClouds(ctx, dt) {
+    if (!clouds.length) return;
+    const dir = state.windScreenX >= 0 ? 1 : -1;
+    let rgb = "203, 213, 225";
+    if (state.precipType === "snow") rgb = "198, 224, 248";
+    else if (state.precipType === "rain" || state.sky === "storm") rgb = "100, 116, 139";
+    else if (state.sky === "fog") rgb = "216, 228, 240";
+
+    for (let i = 0; i < clouds.length; i++) {
+      const c = clouds[i];
+      c.x += dir * c.speed * dt;
+      if (dir > 0 && c.x - c.rx > width + 40) c.x = -c.rx - 30;
+      if (dir < 0 && c.x + c.rx < -40) c.x = width + c.rx + 30;
+
+      const bobY = c.y + Math.sin(elapsed * 0.35 + c.phase) * 4;
+      const g = ctx.createRadialGradient(c.x, bobY, c.ry * 0.15, c.x, bobY, c.rx);
+      g.addColorStop(0, `rgba(${rgb}, ${c.alpha})`);
+      g.addColorStop(0.55, `rgba(${rgb}, ${(c.alpha * 0.45).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+
+      ctx.save();
+      ctx.translate(c.x, bobY);
+      ctx.scale(1, c.ry / c.rx);
+      ctx.beginPath();
+      ctx.arc(0, 0, c.rx, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function stepSnow(ctx, list, dt, isFg) {
+    const windVx = state.windScreenX * (isFg ? 62 : 34);
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      p.phase += p.swayFreq * dt;
+      p.x += (windVx + Math.sin(p.phase) * p.swayAmp) * dt;
+      p.y += p.vy * dt;
+
+      if (p.y > height + 10) {
+        p.y = -10;
+        p.x = Math.random() * width;
+      }
+      if (p.x > width + 12) p.x = -12;
+      if (p.x < -12) p.x = width + 12;
+
+      if (isFg && p.r > 2.6) {
+        // Soft luminous bokeh snowflake
+        const g = ctx.createRadialGradient(p.x, p.y, 0.2, p.x, p.y, p.r * 1.45);
+        g.addColorStop(0, `rgba(255, 255, 255, ${p.alpha})`);
+        g.addColorStop(0.5, `rgba(186, 240, 255, ${(p.alpha * 0.55).toFixed(3)})`);
+        g.addColorStop(1, "rgba(186, 240, 255, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = isFg
+          ? `rgba(235, 249, 255, ${p.alpha})`
+          : `rgba(205, 232, 255, ${p.alpha})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function stepRain(ctx, list, dt, isFg) {
+    const slantVx = state.windScreenX * (isFg ? 150 : 95);
+    ctx.lineCap = "round";
+    ctx.lineWidth = isFg ? 1.5 : 1.0;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      p.x += slantVx * dt;
+      p.y += p.vy * dt;
+      if (p.y > height + 24) {
+        p.y = -24;
+        p.x = Math.random() * width;
+      }
+      if (p.x > width + 24) p.x = -24;
+      if (p.x < -24) p.x = width + 24;
+
+      const dx = (slantVx / p.vy) * p.len;
+      ctx.strokeStyle = isFg
+        ? `rgba(125, 211, 252, ${p.alpha})`
+        : `rgba(56, 189, 248, ${p.alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + dx, p.y + p.len);
+      ctx.stroke();
+    }
+  }
+
+  function stepSleet(ctx, list, dt, isFg) {
+    const slantVx = state.windScreenX * (isFg ? 105 : 65);
+    ctx.lineCap = "round";
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      p.x += slantVx * dt;
+      p.y += p.vy * dt;
+      if (p.y > height + 16) {
+        p.y = -16;
+        p.x = Math.random() * width;
+      }
+      if (p.x > width + 16) p.x = -16;
+      if (p.x < -16) p.x = width + 16;
+
+      if (p.kind === "pellet") {
+        ctx.fillStyle = `rgba(255, 196, 128, ${p.alpha})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const dx = (slantVx / p.vy) * p.len;
+        ctx.lineWidth = isFg ? 1.4 : 1.0;
+        ctx.strokeStyle = `rgba(125, 211, 252, ${p.alpha})`;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + dx, p.y + p.len);
+        ctx.stroke();
+      }
+    }
+  }
+
+  function step(dt) {
+    elapsed += dt;
+
+    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgCtx.clearRect(0, 0, width, height);
+    fgCtx.clearRect(0, 0, width, height);
+
+    // 1. Background sky effects (sunbeams / clouds / distant precip / storm lightning)
+    if (state.sky === "clear" || state.sky === "mostly_clear") {
+      drawSunBackdrop(bgCtx);
+      // Subtle twinkling alpine sky shimmer
+      for (let i = 0; i < bgParticles.length; i++) {
+        const g = bgParticles[i];
+        const a = 0.12 + 0.35 * (0.5 + 0.5 * Math.sin(elapsed * g.freq + g.phase));
+        bgCtx.fillStyle = `rgba(224, 247, 255, ${a.toFixed(3)})`;
+        bgCtx.beginPath();
+        bgCtx.arc(g.x, g.y, g.r, 0, Math.PI * 2);
+        bgCtx.fill();
+      }
+    } else if (state.sky === "partly_cloudy") {
+      // Soft peeking sun glow behind drifting clouds
+      const peek = bgCtx.createRadialGradient(width * 0.72, height * 0.16, 4, width * 0.72, height * 0.16, Math.min(width, height) * 0.32);
+      peek.addColorStop(0, "rgba(255, 224, 130, 0.32)");
+      peek.addColorStop(1, "rgba(255, 224, 130, 0)");
+      bgCtx.fillStyle = peek;
+      bgCtx.fillRect(0, 0, width, height);
+    }
+
+    drawClouds(bgCtx, dt);
+
+    if (state.sky === "storm") {
+      nextFlashIn -= dt;
+      if (nextFlashIn <= 0) {
+        flashAlpha = 0.28 + Math.random() * 0.22;
+        nextFlashIn = 3.5 + Math.random() * 6.5;
+      }
+      if (flashAlpha > 0.005) {
+        bgCtx.fillStyle = `rgba(216, 232, 255, ${flashAlpha.toFixed(3)})`;
+        bgCtx.fillRect(0, 0, width, height * 0.65);
+        flashAlpha = Math.max(0, flashAlpha - dt * 1.4);
+      }
+    }
+
+    // 2. Precipitation layers across the full window (behind & in front of 3D terrain)
+    if (state.precipType === "snow") {
+      stepSnow(bgCtx, bgParticles, dt, false);
+      stepSnow(fgCtx, fgParticles, dt, true);
+    } else if (state.precipType === "rain") {
+      stepRain(bgCtx, bgParticles, dt, false);
+      stepRain(fgCtx, fgParticles, dt, true);
+    } else if (state.precipType === "sleet") {
+      stepSleet(bgCtx, bgParticles, dt, false);
+      stepSleet(fgCtx, fgParticles, dt, true);
+    } else if (state.sky === "fog") {
+      // Soft translucent mist veil sweeping in front of the mountain
+      const mistGrad = fgCtx.createLinearGradient(0, 0, 0, height);
+      mistGrad.addColorStop(0, "rgba(203, 213, 225, 0.20)");
+      mistGrad.addColorStop(0.45, "rgba(203, 213, 225, 0.10)");
+      mistGrad.addColorStop(1, "rgba(15, 23, 42, 0.02)");
+      fgCtx.fillStyle = mistGrad;
+      fgCtx.fillRect(0, 0, width, height);
+    }
+  }
+
+  return { configure, syncSize, step };
+}
+
+// =============================================================================
+// 3D COPERNICUS 90M DEM TERRAIN & TOPO MAP ENGINE (THREE.JS)
+// =============================================================================
+async function fetchResortDEM(resort) {
+  // 1. Instant pre-baked 24x24 Copernicus GLO-90 DEM (0 API calls!)
+  if (window.STATIC_DEM_DATA && window.STATIC_DEM_DATA[resort.id]) {
+    demCache[resort.id] = window.STATIC_DEM_DATA[resort.id];
+    return demCache[resort.id];
+  }
+  if (demCache[resort.id] && demCache[resort.id].isRealDEM) {
+    return demCache[resort.id];
+  }
+
+  // Fallback synthetic relief (never permanently cached as real DEM)
+  const centerLat = (resort.summitCoords.lat + resort.baseCoords.lat) / 2;
+  const centerLon = (resort.summitCoords.lon + resort.baseCoords.lon) / 2;
+  const spanLat = (resort.demSpan && resort.demSpan.lat) || 0.032;
+  const spanLon = (resort.demSpan && resort.demSpan.lon) || 0.042;
+  const gridN = 24;
+  const fallback = [];
+  for (let r = 0; r < gridN; r++) {
+    for (let c = 0; c < gridN; c++) {
+      const nx = (c / (gridN - 1)) * 2 - 1;
+      const nz = (r / (gridN - 1)) * 2 - 1;
+      const h = resort.elevations[2].meters + (resort.elevations[0].meters - resort.elevations[2].meters) * Math.exp(-(nx * nx + nz * nz) * 2.4);
+      fallback.push(h);
+    }
+  }
+  return { gridN, centerLat, centerLon, spanLat, spanLon, elevMeters: fallback, isRealDEM: false };
+}
+
+function latLonToSceneXZ(lat, lon, dem) {
+  const worldSize = 14;
+  const x = ((lon - dem.centerLon) / dem.spanLon) * worldSize;
+  const z = ((dem.centerLat - lat) / dem.spanLat) * worldSize;
+  return { x, z };
+}
+
+function sampleTerrainY(x, z, dem, minM, verticalScale) {
+  const worldSize = 14;
+  const u = Math.max(0, Math.min(1, (x + worldSize / 2) / worldSize));
+  const v = Math.max(0, Math.min(1, (z + worldSize / 2) / worldSize));
+  const gx = u * (dem.gridN - 1);
+  const gz = v * (dem.gridN - 1);
+  const c0 = Math.floor(gx), c1 = Math.min(dem.gridN - 1, c0 + 1);
+  const r0 = Math.floor(gz), r1 = Math.min(dem.gridN - 1, r0 + 1);
+  const tx = gx - c0, tz = gz - r0;
+
+  const h00 = dem.elevMeters[r0 * dem.gridN + c0];
+  const h10 = dem.elevMeters[r0 * dem.gridN + c1];
+  const h01 = dem.elevMeters[r1 * dem.gridN + c0];
+  const h11 = dem.elevMeters[r1 * dem.gridN + c1];
+  const h = (1 - tz) * ((1 - tx) * h00 + tx * h10) + tz * ((1 - tx) * h01 + tx * h11);
+  return Math.max(0.1, (h - minM) * verticalScale);
+}
+
+function windFromDegTo3DDir(dirFromDeg) {
+  const blowToRad = (((dirFromDeg + 180) % 360) * Math.PI) / 180;
+  return new THREE.Vector3(Math.sin(blowToRad), 0, -Math.cos(blowToRad)).normalize();
+}
+
+function latLonToTile(lat, lon, z) {
+  const n = Math.pow(2, z);
+  const xtile = ((lon + 180) / 360) * n;
+  const latRad = (lat * Math.PI) / 180;
+  const ytile = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  return { x: xtile, y: ytile };
+}
+
+function disposeDynamicGroup(group) {
+  const cachedTexSet = new Set(Object.values(topoTextureCache));
+  while (group.children.length > 0) {
+    const obj = group.children[0];
+    group.remove(obj);
+    obj.traverse((node) => {
+      if (node.geometry && node.geometry.dispose) node.geometry.dispose();
+      if (node.material) {
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        mats.forEach((m) => {
+          if (m.map && !cachedTexSet.has(m.map) && m.map.dispose) m.map.dispose();
+          if (m.dispose) m.dispose();
+        });
+      }
+    });
+  }
+}
+
+// Soft radial glow snowflake sprite for Three.js 3D volumetric snow points
+let sharedSnowSpriteTex = null;
+function getSnowSpriteTexture() {
+  if (sharedSnowSpriteTex) return sharedSnowSpriteTex;
+  const c = document.createElement("canvas");
+  c.width = 32;
+  c.height = 32;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.45, "rgba(205,245,255,0.85)");
+  g.addColorStop(1, "rgba(205,245,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  sharedSnowSpriteTex = new THREE.CanvasTexture(c);
+  return sharedSnowSpriteTex;
+}
+
+function setCameraPreset(preset) {
+  activeCamPreset = preset;
+  ["iso", "base", "top", "side"].forEach((id) => {
+    const b = document.getElementById("cam-" + id);
+    if (b) b.classList.toggle("active", id === preset);
+  });
+  if (scene3D && scene3D.applyPreset) scene3D.applyPreset(preset);
+}
+
+function init3DEngineIfNeeded() {
+  if (!atmosphereFX) {
+    atmosphereFX = createAtmosphereEngine();
+  }
+  if (scene3D || typeof THREE === "undefined") return;
+  const mount = document.getElementById("terrain-3d-mount");
+  if (!mount) return;
+
+  const width = mount.clientWidth || 960;
+  const height = mount.clientHeight || 415;
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x0c182c, 0.018);
+
+  const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 200);
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+  } catch (_) {
+    mount.innerHTML = '<div style="padding:24px;color:#94a3b8;font-family:JetBrains Mono,monospace;font-size:0.8rem;">WebGL 3D acceleration is disabled in this browser. Telemetry cards and 5-day forecasts below are active.</div>';
+    return;
+  }
+  renderer.setSize(width, height);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  mount.innerHTML = "";
+  mount.appendChild(renderer.domElement);
+
+  const hemiLight = new THREE.HemisphereLight(0x99d6ff, 0x0b1324, 1.0);
+  scene.add(hemiLight);
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
+  dirLight.position.set(12, 22, 10);
+  scene.add(dirLight);
+  const rimLight = new THREE.DirectionalLight(0xff2a85, 0.42);
+  rimLight.position.set(-14, 10, -12);
+  scene.add(rimLight);
+
+  const gridHelper = new THREE.GridHelper(16, 16, 0x273759, 0x16223b);
+  gridHelper.position.y = -0.02;
+  scene.add(gridHelper);
+
+  const dynamicGroup = new THREE.Group();
+  scene.add(dynamicGroup);
+
+  const orbit = {
+    theta: 0.48,
+    phi: 1.02,
+    radius: 19.5,
+    target: new THREE.Vector3(0, 1.8, 0),
+    isDragging: false,
+    lastX: 0,
+    lastY: 0,
+    currentResort: null
+  };
+
+  function updateCameraFromSpherical() {
+    const sinPhi = Math.sin(orbit.phi);
+    camera.position.x = orbit.target.x + orbit.radius * sinPhi * Math.sin(orbit.theta);
+    camera.position.y = orbit.target.y + orbit.radius * Math.cos(orbit.phi);
+    camera.position.z = orbit.target.z + orbit.radius * sinPhi * Math.cos(orbit.theta);
+    camera.lookAt(orbit.target);
+  }
+
+  // Desktop 1-button orbit + Mobile 2-finger pinch/orbit + optional Mobile 1-finger Orbit Lock
+  const dom = renderer.domElement;
+  const activePointers = new Map();
+  let lastPinchDist = null;
+  let lastTwoMid = null;
+  let mobileTouchOrbitLocked = false;
+
+  window.__toggleMobileTouchOrbit = function () {
+    mobileTouchOrbitLocked = !mobileTouchOrbitLocked;
+    mount.classList.toggle("touch-orbit-locked", mobileTouchOrbitLocked);
+    const btn = document.getElementById("toggle-mobile-orbit");
+    if (btn) {
+      btn.textContent = mobileTouchOrbitLocked ? "Touch: Orbit 3D" : "Touch: Scroll Page";
+      btn.classList.toggle("active", mobileTouchOrbitLocked);
+    }
+  };
+
+  dom.addEventListener("pointerdown", (e) => {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+    if (activePointers.size === 1 && (e.pointerType !== "touch" || mobileTouchOrbitLocked)) {
+      orbit.isDragging = true;
+      orbit.lastX = e.clientX;
+      orbit.lastY = e.clientY;
+      lastPinchDist = null;
+      lastTwoMid = null;
+    } else if (activePointers.size === 2) {
+      orbit.isDragging = false;
+      const pts = Array.from(activePointers.values());
+      lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      lastTwoMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    } else {
+      orbit.isDragging = false;
+      lastPinchDist = null;
+      lastTwoMid = null;
+    }
+  });
+
+  const endPointer = (e) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) {
+      lastPinchDist = null;
+      lastTwoMid = null;
+    }
+    if (activePointers.size === 1) {
+      const remaining = Array.from(activePointers.values())[0];
+      if (remaining.type !== "touch" || mobileTouchOrbitLocked) {
+        orbit.isDragging = true;
+        orbit.lastX = remaining.x;
+        orbit.lastY = remaining.y;
+      } else {
+        orbit.isDragging = false;
+      }
+    } else if (activePointers.size === 0) {
+      orbit.isDragging = false;
+    }
+  };
+  window.addEventListener("pointerup", endPointer);
+  window.addEventListener("pointercancel", endPointer);
+
+  window.addEventListener("pointermove", (e) => {
+    if (!activePointers.has(e.pointerId)) return;
+    const prev = activePointers.get(e.pointerId);
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: prev.type || e.pointerType });
+
+    if (activePointers.size === 2) {
+      const pts = Array.from(activePointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      let moved = false;
+      if (lastTwoMid) {
+        orbit.theta -= (mid.x - lastTwoMid.x) * 0.011;
+        orbit.phi = Math.max(0.08, Math.min(1.48, orbit.phi - (mid.y - lastTwoMid.y) * 0.009));
+        moved = true;
+      }
+      if (lastPinchDist != null && dist > 0) {
+        orbit.radius = Math.max(8, Math.min(34, orbit.radius + (lastPinchDist - dist) * 0.045));
+        moved = true;
+      }
+      lastPinchDist = dist;
+      lastTwoMid = mid;
+      if (moved) updateCameraFromSpherical();
+      return;
+    }
+
+    if (!orbit.isDragging) return;
+    const dx = e.clientX - orbit.lastX;
+    const dy = e.clientY - orbit.lastY;
+    orbit.lastX = e.clientX;
+    orbit.lastY = e.clientY;
+    orbit.theta -= dx * 0.0085;
+    orbit.phi = Math.max(0.08, Math.min(1.48, orbit.phi - dy * 0.0075));
+    updateCameraFromSpherical();
+  });
+
+  let directWheelZoom = false;
+  window.__toggleDirectWheelZoom = function () {
+    directWheelZoom = !directWheelZoom;
+    const btn = document.getElementById("toggle-wheel-zoom");
+    if (btn) {
+      btn.textContent = directWheelZoom ? "Wheel: 3D Zoom" : "Wheel: Page Scroll";
+      btn.classList.toggle("active", directWheelZoom);
+    }
+  };
+
+  dom.addEventListener("wheel", (e) => {
+    if (!directWheelZoom && !e.shiftKey && !e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    orbit.radius = Math.max(8, Math.min(34, orbit.radius + e.deltaY * 0.015));
+    updateCameraFromSpherical();
+  }, { passive: false });
+
+  function applyPreset(preset) {
+    const resort = orbit.currentResort;
+    if (preset === "top") {
+      orbit.theta = 0.0001;
+      orbit.phi = 0.06;
+      orbit.radius = 20.5;
+      orbit.target.set(0, 1.2, 0);
+    } else if (preset === "side") {
+      orbit.theta = Math.PI / 2;
+      orbit.phi = 1.36;
+      orbit.radius = 19.0;
+      orbit.target.set(0, 2.0, 0);
+    } else if (preset === "base" && resort) {
+      const dem = demCache[resort.id];
+      if (dem) {
+        const baseXZ = latLonToSceneXZ(resort.baseCoords.lat, resort.baseCoords.lon, dem);
+        const sumXZ = latLonToSceneXZ(resort.summitCoords.lat, resort.summitCoords.lon, dem);
+        const minM = Math.min(...dem.elevMeters);
+        const maxM = Math.max(...dem.elevMeters);
+        const verticalScale = 4.6 / Math.max(150, maxM - minM);
+        const baseY = sampleTerrainY(baseXZ.x, baseXZ.z, dem, minM, verticalScale);
+        const sumY = sampleTerrainY(sumXZ.x, sumXZ.z, dem, minM, verticalScale);
+
+        orbit.target.set(
+          baseXZ.x * 0.45 + sumXZ.x * 0.55,
+          baseY * 0.45 + sumY * 0.55 + 0.15,
+          baseXZ.z * 0.45 + sumXZ.z * 0.55
+        );
+        orbit.theta = Math.atan2(baseXZ.x - orbit.target.x, baseXZ.z - orbit.target.z) + 0.24;
+        orbit.phi = 1.04;
+        orbit.radius = window.innerWidth <= 520 ? 18.2 : 15.6;
+      } else {
+        const uphillRad = (resort.viewerUphillDeg * Math.PI) / 180;
+        orbit.theta = uphillRad + Math.PI;
+        orbit.phi = 1.22;
+        orbit.radius = window.innerWidth <= 520 ? 17.0 : 14.5;
+        orbit.target.set(0, 2.1, 0);
+      }
+    } else {
+      orbit.theta = 0.55;
+      orbit.phi = 0.98;
+      orbit.radius = 19.2;
+      orbit.target.set(0, 1.9, 0);
+    }
+    updateCameraFromSpherical();
+  }
+
+  function syncSize() {
+    const w = mount.clientWidth;
+    const h = mount.clientHeight;
+    if (w && h) {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+    if (atmosphereFX) atmosphereFX.syncSize();
+  }
+  window.addEventListener("resize", syncSize);
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(syncSize).observe(mount);
+  }
+  requestAnimationFrame(syncSize);
+
+  const animatedItems = [];
+  const projectedLabels = [];
+  let lastTime = performance.now();
+
+  function updateProjectedLabels() {
+    const w = mount.clientWidth || 960;
+    const h = mount.clientHeight || 415;
+    const tempV = new THREE.Vector3();
+    const isMobile = window.innerWidth <= 820;
+    const placedBoxes = isMobile
+      ? []
+      : [
+          { x1: 8, y1: 8, x2: 290, y2: 112 },
+          { x1: w - 196, y1: 8, x2: w - 8, y2: 196 },
+          { x1: 8, y1: h - 115, x2: 290, y2: h - 8 }
+        ];
+
+    const sorted = [...projectedLabels].sort((a, b) => (a.priority || 10) - (b.priority || 10));
+    for (let i = 0; i < sorted.length; i++) {
+      const item = sorted[i];
+      tempV.copy(item.worldPos).project(camera);
+      if (tempV.z > 1 || tempV.x < -0.96 || tempV.x > 0.96 || tempV.y < -0.94 || tempV.y > 0.94) {
+        item.el.style.opacity = "0";
+        continue;
+      }
+      const estW = item.textLen * 6.2 + 12;
+      const estH = 18;
+      const rawSx = (tempV.x * 0.5 + 0.5) * w;
+      const rawSy = (-tempV.y * 0.5 + 0.5) * h;
+      const sx = Math.max(estW / 2 + 6, Math.min(w - estW / 2 - 6, rawSx));
+      const sy = Math.max(22, Math.min(h - 14, rawSy));
+      const box = { x1: sx - estW / 2 - 4, y1: sy - estH - 2, x2: sx + estW / 2 + 4, y2: sy + 4 };
+
+      let overlaps = false;
+      for (let b = 0; b < placedBoxes.length; b++) {
+        const o = placedBoxes[b];
+        if (box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) {
+        item.el.style.opacity = "0";
+      } else {
+        placedBoxes.push(box);
+        item.el.style.left = sx.toFixed(1) + "px";
+        item.el.style.top = sy.toFixed(1) + "px";
+        item.el.style.opacity = "0.94";
+      }
+    }
+  }
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    if (document.hidden) {
+      lastTime = now;
+      return;
+    }
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+
+    if (atmosphereFX && activeView !== "pick" && activeView !== "sources") {
+      atmosphereFX.step(dt);
+    }
+
+    for (let i = 0; i < animatedItems.length; i++) {
+      const item = animatedItems[i];
+      if (item.type === "streamer") {
+        item.progress = (item.progress + dt * item.speedFactor) % 1;
+        const pos = item.curve.getPointAt(item.progress);
+        const tangent = item.curve.getTangentAt(item.progress).normalize();
+        item.mesh.position.copy(pos);
+        item.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
+      } else if (item.type === "fogDrift") {
+        item.phase += dt * 0.42;
+        item.mesh.position.x = item.originX + Math.sin(item.phase) * 0.45;
+        item.mesh.position.z = item.originZ + Math.cos(item.phase * 0.7) * 0.35;
+      } else if (item.type === "precipCloud") {
+        const posArr = item.geometry.attributes.position.array;
+        const count = item.count;
+        for (let k = 0; k < count; k++) {
+          const i3 = k * 3;
+          posArr[i3]     += (item.driftX + Math.sin(now * 0.0015 + k) * item.sway) * dt;
+          posArr[i3 + 1] -= item.fallSpeed * dt;
+          posArr[i3 + 2] += item.driftZ * dt;
+
+          if (posArr[i3 + 1] < 0.1) {
+            posArr[i3 + 1] = 8.5 + (k % 20) * 0.15;
+            posArr[i3] = (Math.random() - 0.5) * 18;
+            posArr[i3 + 2] = (Math.random() - 0.5) * 18;
+          }
+          if (posArr[i3] > 9.5) posArr[i3] = -9.5;
+          if (posArr[i3] < -9.5) posArr[i3] = 9.5;
+          if (posArr[i3 + 2] > 9.5) posArr[i3 + 2] = -9.5;
+          if (posArr[i3 + 2] < -9.5) posArr[i3 + 2] = 9.5;
+        }
+        item.geometry.attributes.position.needsUpdate = true;
+      }
+    }
+
+    updateProjectedLabels();
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(animate);
+
+  scene3D = {
+    scene,
+    camera,
+    renderer,
+    hemiLight,
+    dirLight,
+    dynamicGroup,
+    animatedItems,
+    projectedLabels,
+    orbit,
+    applyPreset,
+    updateCameraFromSpherical,
+    syncSize
+  };
+}
+
+// Load a single topo tile with 8s timeout + 1 retry (alternating OpenTopoMap subdomain on retry)
+function loadTileImageWithRetry(urlBuilder, timeoutMs = 8000) {
+  function tryOnce(attempt) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      let settled = false;
+      const done = (val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      };
+      const timer = setTimeout(() => done(null), timeoutMs);
+      img.onload = () => done(img);
+      img.onerror = () => done(null);
+      img.src = urlBuilder(attempt);
+    });
+  }
+
+  return tryOnce(0).then((img) => {
+    if (img) return img;
+    return new Promise((r) => setTimeout(r, 350 + Math.random() * 250)).then(() => tryOnce(1));
+  });
+}
+
+// Stitch a complete zoom-13 topo grid for a given provider ("opentopomap" or "usgs")
+async function fetchCompleteTopoCanvas(demGrid, provider) {
+  const z = 13;
+  const minLat = demGrid.centerLat - demGrid.spanLat / 2;
+  const maxLat = demGrid.centerLat + demGrid.spanLat / 2;
+  const minLon = demGrid.centerLon - demGrid.spanLon / 2;
+  const maxLon = demGrid.centerLon + demGrid.spanLon / 2;
+
+  const nw = latLonToTile(maxLat, minLon, z);
+  const se = latLonToTile(minLat, maxLon, z);
+
+  const txMin = Math.floor(nw.x);
+  const txMax = Math.floor(se.x);
+  const tyMin = Math.floor(nw.y);
+  const tyMax = Math.floor(se.y);
+
+  const tileSize = 256;
+  const colsT = txMax - txMin + 1;
+  const rowsT = tyMax - tyMin + 1;
+
+  const stitchCanvas = document.createElement("canvas");
+  stitchCanvas.width = colsT * tileSize;
+  stitchCanvas.height = rowsT * tileSize;
+  const sCtx = stitchCanvas.getContext("2d");
+
+  const tileJobs = [];
+  for (let ty = tyMin; ty <= tyMax; ty++) {
+    for (let tx = txMin; tx <= txMax; tx++) {
+      tileJobs.push({ tx, ty });
+    }
+  }
+
+  // Pace requests 3 at a time so OpenTopoMap doesn't throttle bursts on Waterville / Bretton Woods!
+  let loadedCount = 0;
+  for (let i = 0; i < tileJobs.length; i += 3) {
+    const batch = tileJobs.slice(i, i + 3);
+    const imgs = await Promise.all(batch.map(({ tx, ty }) => {
+      const urlBuilder = (attempt) => {
+        if (provider === "usgs") {
+          return `https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/${z}/${ty}/${tx}`;
+        }
+        const sub = ["a", "b", "c"][(tx + ty + attempt) % 3];
+        return `https://${sub}.tile.opentopomap.org/${z}/${tx}/${ty}.png`;
+      };
+      return loadTileImageWithRetry(urlBuilder, 8000);
+    }));
+
+    imgs.forEach((img, idx) => {
+      if (img) {
+        const { tx, ty } = batch[idx];
+        sCtx.drawImage(img, (tx - txMin) * tileSize, (ty - tyMin) * tileSize, tileSize, tileSize);
+        loadedCount++;
+      }
+    });
+  }
+
+  // Require ALL tiles to load cleanly — never return a half-blank tile stitch!
+  if (loadedCount !== tileJobs.length) {
+    return null;
+  }
+
+  const cropCanvas = document.createElement("canvas");
+  cropCanvas.width = 1024;
+  cropCanvas.height = 1024;
+  const cCtx = cropCanvas.getContext("2d");
+
+  const u0 = (nw.x - txMin) / colsT;
+  const v0 = (nw.y - tyMin) / rowsT;
+  const u1 = (se.x - txMin) / colsT;
+  const v1 = (se.y - tyMin) / rowsT;
+
+  const sx = u0 * stitchCanvas.width;
+  const sy = v0 * stitchCanvas.height;
+  const sw = Math.max(16, (u1 - u0) * stitchCanvas.width);
+  const sh = Math.max(16, (v1 - v0) * stitchCanvas.height);
+
+  try {
+    cCtx.drawImage(stitchCanvas, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+    const dataUrl = cropCanvas.toDataURL("image/jpeg", 0.88);
+    return { canvas: cropCanvas, dataUrl };
+  } catch (_) {
+    return null;
+  }
+}
+
+function buildSyntheticReliefCanvas(demGrid) {
+  const gN = demGrid.gridN;
+  const eMin = Math.min(...demGrid.elevMeters);
+  const eMax = Math.max(...demGrid.elevMeters);
+  const eSpan = Math.max(100, eMax - eMin);
+
+  const resPx = 256;
+  const off = document.createElement("canvas");
+  off.width = resPx;
+  off.height = resPx;
+  const oCtx = off.getContext("2d");
+  const imgData = oCtx.createImageData(resPx, resPx);
+  const pxData = imgData.data;
+
+  const hAt = (rr, cc) => demGrid.elevMeters[
+    Math.max(0, Math.min(gN - 1, rr)) * gN + Math.max(0, Math.min(gN - 1, cc))
+  ];
+
+  for (let py = 0; py < resPx; py++) {
+    const gy = (py / (resPx - 1)) * (gN - 1);
+    const r0 = Math.floor(gy), r1 = Math.min(gN - 1, r0 + 1);
+    const ty = gy - r0;
+    for (let px = 0; px < resPx; px++) {
+      const gx = (px / (resPx - 1)) * (gN - 1);
+      const c0 = Math.floor(gx), c1 = Math.min(gN - 1, c0 + 1);
+      const tx = gx - c0;
+      const h = (1 - ty) * ((1 - tx) * hAt(r0, c0) + tx * hAt(r0, c1))
+              + ty * ((1 - tx) * hAt(r1, c0) + tx * hAt(r1, c1));
+      const t = Math.max(0, Math.min(1, (h - eMin) / eSpan));
+      const dzdx = (hAt(r0, c1) - hAt(r0, c0)) / Math.max(1, eSpan * 0.25);
+      const dzdy = (hAt(r1, c0) - hAt(r0, c0)) / Math.max(1, eSpan * 0.25);
+      const shade = Math.max(0.72, Math.min(1.22, 1.0 - 0.18 * dzdx - 0.18 * dzdy));
+
+      const idx = (py * resPx + px) * 4;
+      pxData[idx]     = Math.max(0, Math.min(255, Math.round((44 + t * 142) * shade)));
+      pxData[idx + 1] = Math.max(0, Math.min(255, Math.round((84 + t * 112) * shade)));
+      pxData[idx + 2] = Math.max(0, Math.min(255, Math.round((72 + t * 108) * shade)));
+      pxData[idx + 3] = 255;
+    }
+  }
+  oCtx.putImageData(imgData, 0, 0);
+
+  const cropCanvas = document.createElement("canvas");
+  cropCanvas.width = 1024;
+  cropCanvas.height = 1024;
+  const cCtx = cropCanvas.getContext("2d");
+  cCtx.imageSmoothingEnabled = true;
+  cCtx.drawImage(off, 0, 0, cropCanvas.width, cropCanvas.height);
+
+  cCtx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+  cCtx.lineWidth = 1.2;
+  const contourStepM = 35;
+  const startElev = Math.ceil(eMin / contourStepM) * contourStepM;
+  for (let elM = startElev; elM <= eMax; elM += contourStepM) {
+    cCtx.beginPath();
+    let segments = 0;
+    for (let r = 0; r < gN; r++) {
+      for (let c = 0; c < gN - 1; c++) {
+        const h1 = demGrid.elevMeters[r * gN + c];
+        const h2 = demGrid.elevMeters[r * gN + c + 1];
+        if ((h1 <= elM && h2 >= elM) || (h2 <= elM && h1 >= elM)) {
+          const frac = Math.abs(h2 - h1) < 1e-6 ? 0.5 : (elM - h1) / (h2 - h1);
+          const px = ((c + frac) / (gN - 1)) * cropCanvas.width;
+          const py = (r / (gN - 1)) * cropCanvas.height;
+          if (segments % 2 === 0) cCtx.moveTo(px, py);
+          else cCtx.lineTo(px, py);
+          segments++;
+        }
+      }
+    }
+    cCtx.stroke();
+  }
+  return cropCanvas;
+}
+
+function dataUrlToTexture(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const tex = new THREE.Texture(img);
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      resolve(tex);
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+// Bulletproof topo texture loader: memory cache -> IndexedDB -> primary provider -> automatic USGS/OTM fallback -> synthetic relief (uncached)
+async function buildTopoMapTexture(resortObj, demGrid, primaryLayer) {
+  const primaryKey = `${resortObj.id}_${primaryLayer}_v1`;
+  if (topoTextureCache[primaryKey]) {
+    return { tex: topoTextureCache[primaryKey], sourceLabel: primaryLayer === "usgs" ? "USGS TOPO" : "OPENTOPOMAP" };
+  }
+
+  // 1. Check persistent IndexedDB cache first
+  const cachedDataUrl = await getCachedTopoDataUrl(primaryKey);
+  if (cachedDataUrl) {
+    const tex = await dataUrlToTexture(cachedDataUrl);
+    if (tex) {
+      topoTextureCache[primaryKey] = tex;
+      return { tex, sourceLabel: primaryLayer === "usgs" ? "USGS TOPO" : "OPENTOPOMAP" };
+    }
+  }
+
+  // 2. Try primary live tile server (all tiles required!)
+  const primaryRes = await fetchCompleteTopoCanvas(demGrid, primaryLayer);
+  if (primaryRes) {
+    const tex = new THREE.CanvasTexture(primaryRes.canvas);
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    topoTextureCache[primaryKey] = tex;
+    putCachedTopoDataUrl(primaryKey, primaryRes.dataUrl);
+    return { tex, sourceLabel: primaryLayer === "usgs" ? "USGS TOPO" : "OPENTOPOMAP" };
+  }
+
+  // 3. Automatic fallback to secondary live topo provider (never caches under primary key!)
+  const fallbackLayer = primaryLayer === "opentopomap" ? "usgs" : "opentopomap";
+  const fallbackKey = `${resortObj.id}_${fallbackLayer}_v1`;
+  if (topoTextureCache[fallbackKey]) {
+    return { tex: topoTextureCache[fallbackKey], sourceLabel: fallbackLayer === "usgs" ? "USGS TOPO (FALLBACK)" : "OPENTOPOMAP (FALLBACK)" };
+  }
+
+  const fallbackRes = await fetchCompleteTopoCanvas(demGrid, fallbackLayer);
+  if (fallbackRes) {
+    const tex = new THREE.CanvasTexture(fallbackRes.canvas);
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    topoTextureCache[fallbackKey] = tex;
+    putCachedTopoDataUrl(fallbackKey, fallbackRes.dataUrl);
+    return { tex, sourceLabel: fallbackLayer === "usgs" ? "USGS TOPO (FALLBACK)" : "OPENTOPOMAP (FALLBACK)" };
+  }
+
+  // 4. Offline synthetic contour relief (NEVER cached in topoTextureCache so next switch retries live!)
+  const reliefCanvas = buildSyntheticReliefCanvas(demGrid);
+  const tex = new THREE.CanvasTexture(reliefCanvas);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return { tex, sourceLabel: "RELIEF CONTOUR (OFFLINE)" };
+}
+
+async function renderMountainProfileOverlay(dataPack) {
+  // Stamp token BEFORE any async work to eliminate rapid-tab-switch race conditions!
+  const myToken = ++renderSeqId;
+  const resort = dataPack.resort;
+  init3DEngineIfNeeded();
+
+  const sumPack = dataPack.elevData.summit;
+  const basePack = dataPack.elevData.base;
+  const sumCur = (sumPack.rrfs || sumPack.gfs).current || sumPack.gfs.current;
+  const baseCur = (basePack.rrfs || basePack.gfs).current || basePack.gfs.current;
+
+  const sumTemp = Math.round(sumCur.temperature_2m);
+  const sumWind = Math.round(sumCur.wind_speed_10m);
+  const sumGust = Math.round(sumCur.wind_gusts_10m);
+  const sumDirFrom = sumCur.wind_direction_10m != null ? Math.round(sumCur.wind_direction_10m) : 270;
+  const sumCompass = degToCompass(sumDirFrom);
+  const sumBlowToDeg = (sumDirFrom + 180) % 360;
+  const sumStyle = getWindIntensityStyle(sumWind, sumGust);
+
+  const baseTemp = Math.round(baseCur.temperature_2m);
+  const baseWind = Math.round(baseCur.wind_speed_10m);
+  const baseGust = Math.round(baseCur.wind_gusts_10m);
+  const baseDirFrom = baseCur.wind_direction_10m != null ? Math.round(baseCur.wind_direction_10m) : 270;
+  const baseCompass = degToCompass(baseDirFrom);
+  const baseBlowToDeg = (baseDirFrom + 180) % 360;
+  const baseStyle = getWindIntensityStyle(baseWind, baseGust);
+
+  const overrideWx = weatherFxOverride !== "auto" ? getPreviewWeatherState(weatherFxOverride) : null;
+  const sumWx = overrideWx || classifyWeatherState(sumCur);
+  const baseWx = overrideWx || classifyWeatherState(baseCur);
+
+  // Configure full-viewport atmospheric backdrop, clouds, sunbeams, snowfall/rain/fog!
+  if (atmosphereFX) {
+    atmosphereFX.configure(sumWx, sumWind, sumDirFrom);
+  }
+
+  document.getElementById("stage-aspect-badge").innerHTML =
+    `${resort.name.toUpperCase()} &bull; <a href="${resort.trailMapUrl}" target="_blank" rel="noopener" style="color:var(--gold); text-decoration:underline;">OFFICIAL TRAIL MAP &#8599;</a>`;
+
+  const sumToCompass = degToCompass(sumBlowToDeg);
+  const baseToCompass = degToCompass(baseBlowToDeg);
+
+  document.getElementById("hud-3d-overlay").innerHTML = `
+    <div class="hud-top-row">
+      <div class="hud-3d-card" style="--hud-color:${sumStyle.color}">
+        <div class="hud-3d-header">SUMMIT (${resort.elevations[0].feet.toLocaleString()}') &bull; ${sumStyle.label}</div>
+        <div class="hud-3d-main">
+          <span class="hud-3d-temp">${sumTemp}°F</span>
+          <div>
+            <div class="hud-3d-wind">${sumCompass} ${sumWind} MPH (G ${sumGust})</div>
+            <div class="hud-3d-sub">BLOWING TO ${sumBlowToDeg}° (${sumToCompass})</div>
+          </div>
+          <svg width="34" height="34" viewBox="-18 -18 36 36" style="overflow:visible;">${renderSkyIconSvg(sumWx, 0, 0, 0.95)}</svg>
+        </div>
+        <div class="hud-3d-sky" style="background:${sumWx.color}22; color:${sumWx.color};">
+          SKY / PRECIP: ${sumWx.label}
+        </div>
+      </div>
+
+      <div class="wind-compass-widget" style="border-color:${sumStyle.color};">
+        <div class="wind-compass-title">
+          <span>WIND COMPASS</span>
+          <span style="color:${sumStyle.color};">${sumToCompass}</span>
+        </div>
+        <div class="wind-compass-dial-wrap">
+          <svg width="96" height="96" viewBox="-48 -48 96 96">
+            <circle cx="0" cy="0" r="41" fill="#070d19" stroke="#273759" stroke-width="1.5" />
+            <circle cx="0" cy="0" r="28" fill="none" stroke="#1b2944" stroke-width="1" stroke-dasharray="2 3" />
+            <text x="0" y="-31" text-anchor="middle" fill="#00e5ff" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700">N</text>
+            <text x="0" y="37" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">S</text>
+            <text x="-34" y="3" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">W</text>
+            <text x="34" y="3" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">E</text>
+            <g transform="rotate(${baseBlowToDeg})">
+              <line x1="0" y1="16" x2="0" y2="-22" stroke="${baseStyle.color}" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.7" />
+              <polygon points="0,-26 -4.5,-17 4.5,-17" fill="${baseStyle.color}" opacity="0.75" />
+            </g>
+            <g transform="rotate(${sumBlowToDeg})">
+              <line x1="0" y1="18" x2="0" y2="-23" stroke="${sumStyle.color}" stroke-width="3.2" stroke-linecap="round" />
+              <polygon points="0,-31 -7,-16 0,-20 7,-16" fill="${sumStyle.color}" />
+            </g>
+            <circle cx="0" cy="0" r="3" fill="#ffffff" />
+          </svg>
+        </div>
+        <div class="wind-compass-readout">
+          <div><strong style="color:${sumStyle.color};">SUMMIT:</strong> ${sumWind} mph (G ${sumGust}) &rarr; ${sumToCompass}</div>
+          <div><strong style="color:${baseStyle.color};">BASE:</strong> ${baseWind} mph (G ${baseGust}) &rarr; ${baseToCompass}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-bottom-row">
+      <div class="hud-3d-card" style="--hud-color:${baseStyle.color}">
+        <div class="hud-3d-header">BASE (${resort.elevations[2].feet.toLocaleString()}') &bull; ${baseStyle.label}</div>
+        <div class="hud-3d-main">
+          <span class="hud-3d-temp">${baseTemp}°F</span>
+          <div>
+            <div class="hud-3d-wind">${baseCompass} ${baseWind} MPH (G ${baseGust})</div>
+            <div class="hud-3d-sub">BLOWING TO ${baseBlowToDeg}° (${baseToCompass})</div>
+          </div>
+          <svg width="34" height="34" viewBox="-18 -18 36 36" style="overflow:visible;">${renderSkyIconSvg(baseWx, 0, 0, 0.95)}</svg>
+        </div>
+        <div class="hud-3d-sky" style="background:${baseWx.color}22; color:${baseWx.color};">
+          SKY / PRECIP: ${baseWx.label}
+        </div>
+      </div>
+
+      <div class="compass-3d-badge">
+        <span><strong style="color:#00e5ff;">CYAN ARROW</strong> = NORTH (-Z)</span>
+      </div>
+    </div>
+  `;
+
+  const dem = await fetchResortDEM(resort);
+  if (myToken !== renderSeqId || !scene3D) return;
+
+  // Adapt Three.js fog & sunlight to match live sky state
+  if (sumWx.sky === "fog") {
+    scene3D.scene.fog = new THREE.FogExp2(0x283649, 0.032);
+    scene3D.dirLight.intensity = 0.75;
+  } else if (sumWx.sky === "clear" || sumWx.sky === "mostly_clear") {
+    scene3D.scene.fog = new THREE.FogExp2(0x0d213f, 0.012);
+    scene3D.dirLight.intensity = 1.35;
+  } else if (sumWx.precipType === "snow") {
+    scene3D.scene.fog = new THREE.FogExp2(0x162944, 0.022);
+    scene3D.dirLight.intensity = 1.05;
+  } else {
+    scene3D.scene.fog = new THREE.FogExp2(0x0d1729, 0.019);
+    scene3D.dirLight.intensity = 1.05;
+  }
+
+  // Properly dispose previous geometries & materials (prevents mobile WebGL leaks!)
+  disposeDynamicGroup(scene3D.dynamicGroup);
+  scene3D.animatedItems.length = 0;
+  scene3D.projectedLabels.length = 0;
+  const labelsLayer = document.getElementById("labels-3d-layer");
+  if (labelsLayer) labelsLayer.innerHTML = "";
+
+  function register3DLabel(text, worldPos, cssClass, colorHexStr, priority = 10) {
+    if (!labelsLayer) return;
+    const div = document.createElement("div");
+    div.className = `label-3d-tag ${cssClass}`;
+    if (colorHexStr) div.style.setProperty("--tag-col", colorHexStr);
+    div.textContent = text;
+    labelsLayer.appendChild(div);
+    scene3D.projectedLabels.push({ el: div, worldPos, priority, textLen: text.length });
+  }
+
+  const worldSize = 14;
+  const minM = Math.min(...dem.elevMeters);
+  const maxM = Math.max(...dem.elevMeters);
+  const reliefM = Math.max(150, maxM - minM);
+  const verticalScale = 4.6 / reliefM;
+
+  // 1. Build 3D Terrain Mesh
+  const geom = new THREE.PlaneGeometry(worldSize, worldSize, dem.gridN - 1, dem.gridN - 1);
+  geom.rotateX(-Math.PI / 2);
+  const posAttr = geom.attributes.position;
+  const colors = [];
+
+  const cValley = new THREE.Color(0x111d34);
+  const cMid = new THREE.Color(0x1d3557);
+  const cUpper = new THREE.Color(0x3a6b8c);
+  const cSnow = new THREE.Color(0x9ec5d6);
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const elevM = dem.elevMeters[i];
+    posAttr.setY(i, Math.max(0.1, (elevM - minM) * verticalScale));
+    const normH = (elevM - minM) / reliefM;
+    const col = new THREE.Color();
+    if (normH < 0.38) col.lerpColors(cValley, cMid, normH / 0.38);
+    else if (normH < 0.76) col.lerpColors(cMid, cUpper, (normH - 0.38) / 0.38);
+    else col.lerpColors(cUpper, cSnow, (normH - 0.76) / 0.24);
+    colors.push(col.r, col.g, col.b);
+  }
+  geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geom.computeVertexNormals();
+
+  const initialReliefMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.82,
+    metalness: 0.08
+  });
+  const terrainMesh = new THREE.Mesh(geom, initialReliefMat);
+  scene3D.dynamicGroup.add(terrainMesh);
+
+  // Subtle wireframe contour overlay (declared BEFORE async texture swap!)
+  const wireMat = new THREE.MeshBasicMaterial({
+    color: 0x00e5ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.14
+  });
+  const wireMesh = new THREE.Mesh(geom, wireMat);
+  wireMesh.position.y = 0.015;
+  scene3D.dynamicGroup.add(wireMesh);
+
+  const statusEl = document.getElementById("dem-source-status");
+  const requestedLabel = activeTopoLayer === "usgs" ? "USGS TOPO" : "OPENTOPOMAP";
+  statusEl.textContent = `LOADING ${requestedLabel}... • 24×24 DEM`;
+
+  buildTopoMapTexture(resort, dem, activeTopoLayer).then(({ tex, sourceLabel }) => {
+    if (!tex || !scene3D || myToken !== renderSeqId) return;
+    const topoMat = new THREE.MeshBasicMaterial({ map: tex, vertexColors: false });
+    if (terrainMesh.material && terrainMesh.material.dispose) terrainMesh.material.dispose();
+    terrainMesh.material = topoMat;
+    terrainMesh.material.needsUpdate = true;
+    wireMesh.material.opacity = 0.06;
+    statusEl.textContent = `DRAG TO ORBIT • 24×24 DEM + ${sourceLabel}`;
+  }).catch(() => {});
+
+  // 2. True North Indicator Arrow (-Z = North)
+  const northArrow = new THREE.ArrowHelper(
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(0, 0.15, worldSize / 2 + 0.9),
+    1.8, 0x00e5ff, 0.55, 0.38
+  );
+  scene3D.dynamicGroup.add(northArrow);
+
+  // 3. Summit & Base Ground Rings
+  function addStationRing(coords, windDirFrom, styleObj) {
+    const xz = latLonToSceneXZ(coords.lat, coords.lon, dem);
+    const groundY = sampleTerrainY(xz.x, xz.z, dem, minM, verticalScale);
+    const colorHex = new THREE.Color(styleObj.color).getHex();
+    const ringGeom = new THREE.RingGeometry(0.24, 0.38, 24);
+    ringGeom.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
+    const ring = new THREE.Mesh(ringGeom, ringMat);
+    ring.position.set(xz.x, groundY + 0.05, xz.z);
+    scene3D.dynamicGroup.add(ring);
+    return { xz, groundY, windDirVec: windFromDegTo3DDir(windDirFrom) };
+  }
+
+  const sumNode = addStationRing(resort.summitCoords, sumDirFrom, sumStyle);
+  const baseNode = addStationRing(resort.baseCoords, baseDirFrom, baseStyle);
+
+  // 4. 3D Wind Streamlines sweeping across the mountain
+  const streamOffsets = [];
+  const gridSpan = 5.0;
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 6; c++) {
+      const dx = -gridSpan + (c / 5) * (gridSpan * 2) + ((r % 2) * 0.45 - 0.22);
+      const dz = -gridSpan + (r / 4) * (gridSpan * 2);
+      const estY = sampleTerrainY(dx, dz, dem, minM, verticalScale);
+      const isUpper = estY > 2.2;
+      streamOffsets.push({
+        dx, dz,
+        alt: isUpper ? 0.65 + (r % 2) * 0.22 : 0.45 + (c % 2) * 0.18,
+        isUpper
+      });
+    }
+  }
+
+  const needleGeom = new THREE.ConeGeometry(0.075, 0.30, 8);
+  const backingGeom = new THREE.ConeGeometry(0.098, 0.34, 8);
+  const darkBackMat = new THREE.MeshBasicMaterial({ color: 0x070d19, transparent: true, opacity: 0.78 });
+  const underMat = new THREE.MeshBasicMaterial({ color: 0x070d19, transparent: true, opacity: 0.52 });
+
+  streamOffsets.forEach((st, idx) => {
+    const dirVec = st.isUpper ? sumNode.windDirVec : baseNode.windDirVec;
+    const spd = st.isUpper ? sumWind : baseWind;
+    const colHex = new THREE.Color(st.isUpper ? sumStyle.color : baseStyle.color).getHex();
+
+    const pts = [];
+    for (let s = 0; s <= 10; s++) {
+      const t = (s / 10) - 0.5;
+      const px = st.dx + dirVec.x * t * 3.8;
+      const pz = st.dz + dirVec.z * t * 3.8;
+      const py = sampleTerrainY(px, pz, dem, minM, verticalScale) + st.alt + 0.18;
+      pts.push(new THREE.Vector3(px, py, pz));
+    }
+
+    const curve = new THREE.CatmullRomCurve3(pts);
+    scene3D.dynamicGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.026, 5, false), underMat));
+    scene3D.dynamicGroup.add(new THREE.Mesh(
+      new THREE.TubeGeometry(curve, 18, 0.018, 5, false),
+      new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.68 })
+    ));
+
+    const dartGroup = new THREE.Group();
+    const backCone = new THREE.Mesh(backingGeom, darkBackMat);
+    backCone.position.y = -0.01;
+    const dart = new THREE.Mesh(needleGeom, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.96 }));
+    dartGroup.add(backCone);
+    dartGroup.add(dart);
+    scene3D.dynamicGroup.add(dartGroup);
+
+    scene3D.animatedItems.push({
+      type: "streamer",
+      mesh: dartGroup,
+      curve,
+      progress: (idx * 0.173) % 1,
+      speedFactor: Math.max(0.24, Math.min(1.08, spd / 32))
+    });
+  });
+
+  // 5. Full-Scene Volumetric 3D Snow / Sleet / Rain Field (THREE.Points) & Summit Fog Banks
+  if (sumWx.precipType && sumWx.precipType !== "none") {
+    const isSnow = sumWx.precipType === "snow";
+    const isSleet = sumWx.precipType === "sleet";
+    const count = isSnow
+      ? (sumWx.rate === "HEAVY" ? 420 : sumWx.rate === "MOD" ? 260 : 140)
+      : (sumWx.rate === "HEAVY" ? 280 : 160);
+
+    const positions = new Float32Array(count * 3);
+    for (let k = 0; k < count; k++) {
+      positions[k * 3]     = (Math.random() - 0.5) * 18;
+      positions[k * 3 + 1] = Math.random() * 9.5 + 0.2;
+      positions[k * 3 + 2] = (Math.random() - 0.5) * 18;
+    }
+    const pGeom = new THREE.BufferGeometry();
+    pGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+
+    const pMat = new THREE.PointsMaterial({
+      color: isSnow ? 0xe8f9ff : isSleet ? 0xffb366 : 0x56ccf2,
+      map: isSnow ? getSnowSpriteTexture() : null,
+      size: isSnow ? (sumWx.rate === "HEAVY" ? 0.34 : 0.26) : 0.16,
+      transparent: true,
+      opacity: isSnow ? 0.88 : 0.72,
+      depthWrite: false
+    });
+
+    const points = new THREE.Points(pGeom, pMat);
+    scene3D.dynamicGroup.add(points);
+
+    const windFactor = Math.max(0.5, sumWind / 18);
+    scene3D.animatedItems.push({
+      type: "precipCloud",
+      geometry: pGeom,
+      count,
+      fallSpeed: isSnow ? (sumWx.rate === "HEAVY" ? 1.85 : 1.25) : 5.4,
+      driftX: sumNode.windDirVec.x * windFactor * (isSnow ? 1.5 : 2.2),
+      driftZ: sumNode.windDirVec.z * windFactor * (isSnow ? 1.5 : 2.2),
+      sway: isSnow ? 0.55 : 0.08
+    });
+  }
+
+  if (sumWx.sky === "fog" || sumWx.sky === "storm") {
+    const puffCount = sumWx.sky === "fog" ? 8 : 5;
+    const puffMat = new THREE.MeshBasicMaterial({
+      color: sumWx.sky === "fog" ? 0xdbeafe : 0x64748b,
+      transparent: true,
+      opacity: sumWx.sky === "fog" ? 0.24 : 0.22,
+      depthWrite: false
+    });
+    for (let f = 0; f < puffCount; f++) {
+      const ang = (f / puffCount) * Math.PI * 2;
+      const rad = 1.1 + (f % 3) * 1.25;
+      const ox = sumNode.xz.x + Math.cos(ang) * rad;
+      const oz = sumNode.xz.z + Math.sin(ang) * rad;
+      const oy = sumNode.groundY + 1.05 + (f % 2) * 0.45;
+      const puffGeom = new THREE.SphereGeometry(0.95 + (f % 3) * 0.3, 12, 10);
+      puffGeom.scale(1.65, 0.42, 1.35);
+      const puff = new THREE.Mesh(puffGeom, puffMat);
+      puff.position.set(ox, oy, oz);
+      scene3D.dynamicGroup.add(puff);
+      scene3D.animatedItems.push({
+        type: "fogDrift",
+        mesh: puff,
+        originX: ox,
+        originZ: oz,
+        phase: f * 1.1
+      });
+    }
+  }
+
+  // 6. Peak & Base Markers + Projected 3D Labels
+  if (resort.geoFeatures && resort.geoFeatures.peaks) {
+    resort.geoFeatures.peaks.forEach((pk) => {
+      const xz = latLonToSceneXZ(pk.lat, pk.lon, dem);
+      const gy = sampleTerrainY(xz.x, xz.z, dem, minM, verticalScale);
+      const pkColorHex = new THREE.Color(pk.color).getHex();
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 12, 12),
+        new THREE.MeshBasicMaterial({ color: pkColorHex })
+      );
+      dot.position.set(xz.x, gy + 0.12, xz.z);
+      scene3D.dynamicGroup.add(dot);
+
+      const labelClass = pk.type === "base" ? "label-3d-base" : "label-3d-peak";
+      const yOffset = pk.type === "base" ? 0.15 : 0.42;
+      register3DLabel(pk.name, new THREE.Vector3(xz.x, gy + yOffset, xz.z), labelClass, pk.color, pk.type === "peak" ? 1 : 5);
+    });
+  }
+
+  if (scene3D.syncSize) scene3D.syncSize();
+  scene3D.orbit.currentResort = resort;
+  scene3D.applyPreset(activeCamPreset);
+  requestAnimationFrame(() => {
+    if (scene3D && scene3D.syncSize) scene3D.syncSize();
+    if (scene3D && scene3D.applyPreset) scene3D.applyPreset(activeCamPreset);
+  });
+}
+
+// =============================================================================
+// 5-DAY FORECAST, SCORING, VIEWS & 48-HOUR THERMAL CHART
+// =============================================================================
+function computeResort5Day(dataPack) {
+  const resort = dataPack.resort;
+  const sumGfs = dataPack.elevData.summit.gfs;
+  const midGfs = dataPack.elevData.mid.gfs;
+  const baseGfs = dataPack.elevData.base.gfs;
+  const sumRrfs = dataPack.elevData.summit.rrfs;
+  const midRrfs = dataPack.elevData.mid.rrfs;
+  const baseRrfs = dataPack.elevData.base.rrfs;
+
+  const maxTempTh = parseFloat(document.getElementById("th-temp").value) || 28;
+  const maxSnowLineTh = parseFloat(document.getElementById("th-snowline").value) || 2200;
+  const maxGustTh = parseFloat(document.getElementById("th-gust").value) || 40;
+  const minSnowTh = parseFloat(document.getElementById("th-snow").value) || 2;
+
+  const days = [];
+  for (let i = 0; i < Math.min(5, sumGfs.daily.time.length); i++) {
+    const dateStr = sumGfs.daily.time[i];
+    const dateObj = new Date(dateStr + "T12:00:00");
+    const dayLabel = dateObj.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    const shortDay = dateObj.toLocaleDateString([], { weekday: "short", day: "numeric" });
+
+    let bMin = Math.round(baseGfs.daily.temperature_2m_min[i]);
+    let bMax = Math.round(baseGfs.daily.temperature_2m_max[i]);
+    let mMin = Math.round(midGfs.daily.temperature_2m_min[i]);
+    let mMax = Math.round(midGfs.daily.temperature_2m_max[i]);
+    let sMin = Math.round(sumGfs.daily.temperature_2m_min[i]);
+    let sMax = Math.round(sumGfs.daily.temperature_2m_max[i]);
+
+    let sSnow = sumGfs.daily.snowfall_sum[i] || 0;
+    let bSnow = baseGfs.daily.snowfall_sum[i] || 0;
+    let sPrecip = sumGfs.daily.precipitation_sum[i] || 0;
+    let sWind = Math.round(sumGfs.daily.wind_speed_10m_max[i] || 0);
+    let sGust = Math.round(sumGfs.daily.wind_gusts_10m_max[i] || 0);
+    let sourceModel = "GFS";
+
+    // Null-safe RRFS 3km blending (checks all 3 elevation bands!)
+    if (sumRrfs && midRrfs && baseRrfs && sumRrfs.hourly && midRrfs.hourly && baseRrfs.hourly) {
+      const rrfsIdxs = sumRrfs.hourly.time
+        .map((t, idx) => (t && t.startsWith(dateStr) ? idx : -1))
+        .filter((idx) => idx !== -1);
+
+      if (rrfsIdxs.length >= 16) {
+        const hSumTemps = rrfsIdxs.map((k) => sumRrfs.hourly.temperature_2m[k]).filter((v) => v != null);
+        const hMidTemps = rrfsIdxs.map((k) => midRrfs.hourly.temperature_2m[k]).filter((v) => v != null);
+        const hBaseTemps = rrfsIdxs.map((k) => baseRrfs.hourly.temperature_2m[k]).filter((v) => v != null);
+        if (hSumTemps.length && hMidTemps.length && hBaseTemps.length) {
+          const hSumSnow = rrfsIdxs.reduce((acc, k) => acc + (sumRrfs.hourly.snowfall[k] || 0), 0);
+          const hBaseSnow = rrfsIdxs.reduce((acc, k) => acc + (baseRrfs.hourly.snowfall[k] || 0), 0);
+          const hSumWinds = rrfsIdxs.map((k) => sumRrfs.hourly.wind_speed_10m[k] || 0);
+          const hSumGusts = rrfsIdxs.map((k) => sumRrfs.hourly.wind_gusts_10m[k] || 0);
+
+          sMin = Math.round(Math.min(...hSumTemps));
+          sMax = Math.round(Math.max(...hSumTemps));
+          mMin = Math.round(Math.min(...hMidTemps));
+          mMax = Math.round(Math.max(...hMidTemps));
+          bMin = Math.round(Math.min(...hBaseTemps));
+          bMax = Math.round(Math.max(...hBaseTemps));
+          sSnow = Math.max(sSnow, hSumSnow);
+          bSnow = Math.max(bSnow, hBaseSnow);
+          sWind = Math.round(Math.max(...hSumWinds));
+          sGust = Math.round(Math.max(...hSumGusts));
+          sourceModel = "RRFS";
+        }
+      }
+    }
+
+    const flSlice = (sumGfs.hourly.freezing_level_height || []).slice(i * 24, (i + 1) * 24).filter((v) => v != null);
+    const avgFlFt = flSlice.length ? mToFt(flSlice.reduce((a, b) => a + b, 0) / flSlice.length) : null;
+    const baseElevFt = resort.elevations[2].feet;
+    const snowLineFt = estimateSnowLineFt(baseElevFt, bMax, sMax, avgFlFt);
+
+    let score = 50;
+    score += Math.min(35, sSnow * 6.5);
+    if (sMax <= 28) score += 16;
+    else if (sMax <= 32) score += 10;
+    else if (sMax > 38) score -= 18;
+    if (sPrecip > 0.1 && snowLineFt > resort.elevations[1].feet) score -= 28;
+    const effectiveGust = Math.max(0, sGust - resort.windShelterBonus);
+    if (effectiveGust > 45) score -= 30;
+    else if (effectiveGust > 35) score -= 14;
+    else if (effectiveGust <= 22) score += 6;
+    score = Math.max(5, Math.min(99, Math.round(score)));
+
+    let signalType = "cold";
+    let signalText = "COLD / DRY";
+    if (sGust > maxGustTh) {
+      signalType = "wind";
+      signalText = `WIND HOLD (${sGust} MPH)`;
+    } else if (sSnow >= minSnowTh && sMax <= maxTempTh && snowLineFt <= maxSnowLineTh) {
+      signalType = "go";
+      signalText = "POWDER ALERT (GO)";
+    } else if (sSnow >= 0.5 && sMax <= 32) {
+      signalType = "watch";
+      signalText = `WATCH (${sSnow.toFixed(1)}")`;
+    } else if (sPrecip > 0.1 && snowLineFt > resort.elevations[0].feet - 400) {
+      signalType = "rain";
+      signalText = "RAIN / WARM";
+    }
+
+    days.push({
+      dayIndex: i, dateStr, dayLabel, shortDay,
+      resortId: resort.id, resortName: resort.shortName, summitElev: resort.elevations[0].feet,
+      bMin, bMax, mMin, mMax, sMin, sMax, sSnow, bSnow, sPrecip, sWind, sGust,
+      snowLineFt, sourceModel, score, signalType, signalText
+    });
+  }
+  return days;
+}
+
+function renderCurrentView() {
+  if (activeView === "sources") {
+    renderDataSourcesView();
+  }
+  if (!store.cannon || !store.waterville || !store.bretton) return;
+
+  const allDays = [
+    ...computeResort5Day(store.cannon),
+    ...computeResort5Day(store.waterville),
+    ...computeResort5Day(store.bretton)
+  ];
+  const anyGo = allDays.find((d) => d.signalType === "go");
+  const anyWatch = allDays.find((d) => d.signalType === "watch");
+  const pill = document.getElementById("overall-status");
+
+  if (anyGo) {
+    pill.className = "status-pill status-go";
+    pill.textContent = "SNOW ALERT: GO";
+  } else if (anyWatch) {
+    pill.className = "status-pill status-watch";
+    pill.textContent = "STATUS: WATCH";
+  } else {
+    pill.className = "status-pill status-hold";
+    pill.textContent = "STATUS: HOLD";
+  }
+
+  if (activeView === "pick") {
+    renderPickOfWeekView();
+  } else if (activeView !== "sources") {
+    renderSingleResortView(store[activeView]);
+  }
+}
+
+function renderSingleResortView(dataPack) {
+  const resort = dataPack.resort;
+  const days = computeResort5Day(dataPack);
+
+  const maxTempTh = parseFloat(document.getElementById("th-temp").value) || 28;
+  const maxSnowLineTh = parseFloat(document.getElementById("th-snowline").value) || 2200;
+  const maxGustTh = parseFloat(document.getElementById("th-gust").value) || 40;
+
+  document.getElementById("resort-coords-badge").textContent =
+    `${resort.shortName.toUpperCase()} // ${resort.summitCoords.lat.toFixed(4)}°N, ${Math.abs(resort.summitCoords.lon).toFixed(4)}°W`;
+  document.getElementById("matrix-title").textContent = `${resort.name} — 5-Day Elevation & Snow-Line Matrix`;
+  document.getElementById("th-base-col").textContent = `Base (${resort.elevations[2].feet.toLocaleString()}')`;
+  document.getElementById("th-mid-col").textContent = `Mid (${resort.elevations[1].feet.toLocaleString()}')`;
+  document.getElementById("th-sum-col").textContent = `Summit (${resort.elevations[0].feet.toLocaleString()}')`;
+
+  renderMountainProfileOverlay(dataPack);
+
+  document.getElementById("elevation-cards").innerHTML = resort.elevations.map((el) => {
+    const pack = dataPack.elevData[el.id];
+    const src = pack.rrfs || pack.gfs;
+    const srcLabel = pack.rrfs ? "RRFS 3KM" : "GFS DEM";
+    const cur = src.current || pack.gfs.current;
+
+    const temp = Math.round(cur.temperature_2m);
+    const feels = Math.round(windChill(cur.temperature_2m, cur.wind_speed_10m));
+    const wind = Math.round(cur.wind_speed_10m);
+    const gusts = Math.round(cur.wind_gusts_10m);
+    const dirCompass = degToCompass(cur.wind_direction_10m);
+    const rh = Math.round(cur.relative_humidity_2m);
+    const next24Snow = (src.hourly.snowfall || []).slice(0, 24).reduce((a, b) => a + (b || 0), 0);
+
+    return `
+      <div class="card" style="--card-accent:${el.accent}">
+        <div class="card-header">
+          <span class="elev-title">${el.name}</span>
+          <span class="elev-badge">${el.feet.toLocaleString()} FT</span>
+        </div>
+        <div class="temp-row">
+          <div class="big-temp" style="color:${temp <= 28 ? '#00e5ff' : temp <= 32 ? '#f1f5f9' : '#ff7b00'}">${temp}°F</div>
+          <span class="model-chip">${srcLabel}</span>
+        </div>
+        <div class="subtitle">Feels ${feels}°F &bull; RH ${rh}%</div>
+        <div class="metrics">
+          <div>
+            <div class="metric-label">Wind / Gust</div>
+            <div class="metric-val">${dirCompass} ${wind} / ${gusts} mph</div>
+          </div>
+          <div>
+            <div class="metric-label">24h Snow</div>
+            <div class="metric-val">${next24Snow.toFixed(1)}"</div>
+          </div>
+          <div>
+            <div class="metric-label">Snowmaking</div>
+            <div class="metric-val">${temp <= 27 ? '<span style="color:var(--mint)">PRIME</span>' : temp <= 30 ? '<span style="color:var(--gold)">MARGINAL</span>' : '<span style="color:var(--red)">OFF</span>'}</div>
+          </div>
+          <div>
+            <div class="metric-label">Surface</div>
+            <div class="metric-val">${temp <= 32 ? 'PACKED / DRY' : 'SOFT / WET'}</div>
+          </div>
+        </div>
+      </div>`;
+  }).join("");
+
+  const goDay = days.find((d) => d.signalType === "go");
+  const watchDay = days.find((d) => d.signalType === "watch" || d.signalType === "wind");
+  const curSum = (dataPack.elevData.summit.rrfs || dataPack.elevData.summit.gfs).current;
+  const headline = document.getElementById("alert-headline");
+  const detail = document.getElementById("alert-detail");
+
+  if (goDay) {
+    headline.textContent = `${resort.name}: Fresh Snow Window on ${goDay.dayLabel} (${goDay.sSnow.toFixed(1)}" Summit)`;
+    detail.textContent = `Meets triggers (Summit ≤ ${maxTempTh}°F, Snow Line ≤ ${maxSnowLineTh.toLocaleString()} ft, Gusts ≤ ${maxGustTh} mph).`;
+  } else if (watchDay) {
+    headline.textContent = `${resort.name}: ${watchDay.signalText} on ${watchDay.dayLabel}`;
+    detail.textContent = `Summit currently ${Math.round(curSum.temperature_2m)}°F with ${Math.round(curSum.wind_gusts_10m)} mph gusts.`;
+  } else {
+    headline.textContent = `${resort.name}: No Major Powder Alerts in 5-Day Window`;
+    detail.textContent = `Summit currently ${Math.round(curSum.temperature_2m)}°F. Watching overnight snowmaking windows.`;
+  }
+
+  document.getElementById("forecast-tbody").innerHTML = days.map((d) => {
+    const badgeStyle = d.sourceModel === "RRFS" ? `color:var(--cyan); border-color:var(--cyan);` : ``;
+    let tagClass = "tag-cold";
+    if (d.signalType === "go" || d.signalType === "watch") tagClass = "tag-snow";
+    else if (d.signalType === "wind") tagClass = "tag-wind";
+    else if (d.signalType === "rain") tagClass = "tag-rain";
+
+    return `
+      <tr>
+        <td class="cell-day-header"><div><strong>${d.dayLabel}</strong><span class="model-chip" style="margin-left:6px; ${badgeStyle}">${d.sourceModel}</span></div><span class="tag mobile-inline-tag ${tagClass}">${d.signalText}</span></td>
+        <td class="m-ord-3" data-label="Base (${resort.elevations[2].feet.toLocaleString()}')">${d.bMin}° / ${d.bMax}°F</td>
+        <td class="m-ord-2" data-label="Mid (${resort.elevations[1].feet.toLocaleString()}')">${d.mMin}° / ${d.mMax}°F</td>
+        <td class="m-ord-1" data-label="Summit (${resort.elevations[0].feet.toLocaleString()}')"><strong style="color:var(--cyan)">${d.sMin}° / ${d.sMax}°F</strong></td>
+        <td class="m-ord-5" data-label="Est. Snow Line">~${d.snowLineFt.toLocaleString()} ft</td>
+        <td class="m-ord-4" data-label="Snow (Sum/Base)"><strong>${d.sSnow.toFixed(1)}"</strong> / ${d.bSnow.toFixed(1)}"</td>
+        <td class="m-ord-6" data-label="Summit Wind">${d.sWind} mph <span style="color:var(--muted)">(G ${d.sGust})</span></td>
+        <td class="cell-desktop-signal"><span class="tag ${tagClass}">${d.signalText}</span></td>
+      </tr>`;
+  }).join("");
+
+  const container = document.getElementById("dual-nws-container");
+  const metaEl = document.getElementById("dual-nws-meta");
+  container.innerHTML = [dataPack.nwsSummit, dataPack.nwsBase].map((pt, idx) => {
+    const titleColor = idx === 0 ? "var(--cyan)" : "var(--orange)";
+    if (!pt || !pt.periods || !pt.periods.length) {
+      return `
+        <div class="nws-box">
+          <div class="nws-box-header">
+            <span class="nws-box-title" style="color:${titleColor}">${idx === 0 ? "Summit Grid" : "Base Grid"}</span>
+            <span class="model-chip">OFFLINE</span>
+          </div>
+          <div class="subtitle">NWS api.weather.gov gridpoint temporarily unavailable.</div>
+        </div>`;
+    }
+    const elevStr = pt.elevFt ? `${pt.elevFt.toLocaleString()} FT CELL` : "NDFD CELL";
+    const itemsHtml = pt.periods.slice(0, 5).map((p) => {
+      const pop = p.probabilityOfPrecipitation && p.probabilityOfPrecipitation.value != null
+        ? ` &bull; Precip ${p.probabilityOfPrecipitation.value}%` : "";
+      return `
+        <div class="nws-period-item">
+          <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:2px; flex-wrap:wrap;">
+            <strong style="color:#fff;">${p.name}</strong>
+            <span style="font-family:'JetBrains Mono',monospace; color:${titleColor}; font-weight:700;">
+              ${p.temperature}°${p.temperatureUnit} &bull; ${p.windSpeed} ${p.windDirection}${pop}
+            </span>
+          </div>
+          <div style="color:var(--muted); font-size:0.79rem;">${p.detailedForecast}</div>
+        </div>`;
+    }).join("");
+
+    return `
+      <div class="nws-box">
+        <div class="nws-box-header">
+          <span class="nws-box-title" style="color:${titleColor}">${pt.label}</span>
+          <span class="model-chip">${pt.gridId} &bull; ${elevStr}</span>
+        </div>
+        ${itemsHtml}
+      </div>`;
+  }).join("");
+
+  if (dataPack.nwsSummit && dataPack.nwsBase && dataPack.nwsSummit.elevFt && dataPack.nwsBase.elevFt) {
+    metaEl.textContent = `CELLS: ${dataPack.nwsSummit.elevFt.toLocaleString()} FT VS. ${dataPack.nwsBase.elevFt.toLocaleString()} FT`;
+  }
+
+  if (document.getElementById("chart-drawer").open) {
+    drawChart();
+  }
+}
+
+function renderPickOfWeekView() {
+  const cDays = computeResort5Day(store.cannon);
+  const wDays = computeResort5Day(store.waterville);
+  const bDays = computeResort5Day(store.bretton);
+
+  const allEntries = [...cDays, ...wDays, ...bDays].sort((a, b) => b.score - a.score);
+  const topPick = allEntries[0];
+
+  const reasonParts = [];
+  if (topPick.sSnow >= 1.5) {
+    reasonParts.push(`projected ${topPick.sSnow.toFixed(1)}" of fresh snow at the summit (${topPick.bSnow.toFixed(1)}" at base)`);
+  } else {
+    reasonParts.push(`cold, dry snow-preservation temps (${topPick.sMin}°–${topPick.sMax}°F at summit)`);
+  }
+  if (topPick.sGust <= 25) reasonParts.push(`light ridge winds (gusts ${topPick.sGust} mph) keeping upper lifts spinning`);
+  else if (topPick.sGust > 40) reasonParts.push(`watch upper-mountain wind gusts (${topPick.sGust} mph)`);
+  else reasonParts.push(`manageable summit gusts (${topPick.sGust} mph)`);
+  if (topPick.snowLineFt <= 2000) reasonParts.push(`all-mountain snow line down to ~${topPick.snowLineFt.toLocaleString()} ft`);
+
+  document.getElementById("pick-winner-headline").innerHTML =
+    `#1 Pick: <span>${topPick.resortName}</span> on <span>${topPick.dayLabel}</span>`;
+  document.getElementById("pick-winner-desc").textContent =
+    `Top 5-day telemetry score (${topPick.score}/100) driven by ${reasonParts.join(", ")}.`;
+
+  document.getElementById("pick-winner-stats").innerHTML = `
+    <div class="pick-stat-box">
+      <div class="metric-label">Skiability Score</div>
+      <div class="metric-val" style="color:var(--gold); font-size:1.15rem;">${topPick.score} / 100</div>
+    </div>
+    <div class="pick-stat-box">
+      <div class="metric-label">Summit Snow / Temp</div>
+      <div class="metric-val" style="color:var(--cyan); font-size:1.15rem;">${topPick.sSnow.toFixed(1)}" &bull; ${topPick.sMin}°/${topPick.sMax}°F</div>
+    </div>
+    <div class="pick-stat-box">
+      <div class="metric-label">Est. Snow Line</div>
+      <div class="metric-val" style="font-size:1.15rem;">~${topPick.snowLineFt.toLocaleString()} ft</div>
+    </div>
+    <div class="pick-stat-box">
+      <div class="metric-label">Summit Wind / Gusts</div>
+      <div class="metric-val" style="font-size:1.15rem;">${topPick.sWind} / ${topPick.sGust} mph</div>
+    </div>`;
+
+  document.getElementById("pick-ranking-tbody").innerHTML = allEntries.slice(0, 10).map((item, idx) => {
+    const rankBadge = idx === 0
+      ? `<span class="tag tag-gold">#1 PICK</span>`
+      : `<span style="font-family:'JetBrains Mono',monospace; color:var(--muted);">#${idx + 1}</span>`;
+    let tagClass = "tag-cold";
+    if (item.signalType === "go" || item.signalType === "watch") tagClass = "tag-snow";
+    else if (item.signalType === "wind") tagClass = "tag-wind";
+    else if (item.signalType === "rain") tagClass = "tag-rain";
+
+    return `
+      <tr>
+        <td class="cell-day-header"><div>${rankBadge}<span class="mobile-inline-meta"> <strong style="margin-left:4px;">${item.dayLabel}</strong> &bull; <strong style="color:var(--cyan)">${item.resortName}</strong></span></div><span class="tag mobile-inline-tag ${tagClass}">${item.signalText}</span></td>
+        <td class="desktop-only-cell"><strong>${item.dayLabel}</strong></td>
+        <td class="desktop-only-cell"><strong style="color:var(--cyan)">${item.resortName}</strong></td>
+        <td data-label="Ski Score"><strong style="font-family:'JetBrains Mono',monospace; color:var(--gold);">${item.score}</strong>/100</td>
+        <td data-label="Summit Temp">${item.sMin}° / ${item.sMax}°F</td>
+        <td data-label="Snow (Sum/Base)"><strong>${item.sSnow.toFixed(1)}"</strong> / ${item.bSnow.toFixed(1)}"</td>
+        <td data-label="Snow Line">~${item.snowLineFt.toLocaleString()} ft</td>
+        <td data-label="Summit Gusts">${item.sGust} mph</td>
+        <td class="cell-desktop-signal"><span class="tag ${tagClass}">${item.signalText}</span></td>
+      </tr>`;
+  }).join("");
+
+  let h2hHtml = "";
+  for (let i = 0; i < 5; i++) {
+    const c = cDays[i], w = wDays[i], b = bDays[i];
+    const best = [c, w, b].sort((x, y) => y.score - x.score)[0];
+    const cellFmt = (d) => `<strong>${d.sSnow.toFixed(1)}"</strong> snow &bull; ${d.sMin}°/${d.sMax}°F <span style="color:var(--muted)">(G ${d.sGust})</span>`;
+
+    h2hHtml += `
+      <tr>
+        <td class="cell-day-header"><strong>${c.dayLabel}</strong><span class="tag mobile-inline-tag tag-gold">BEST: ${best.resortName} (${best.score})</span></td>
+        <td class="m-span-full" data-label="Cannon (4,080')">${cellFmt(c)}</td>
+        <td class="m-span-full" data-label="Waterville (4,004')">${cellFmt(w)}</td>
+        <td class="m-span-full" data-label="Bretton Wds (3,100')">${cellFmt(b)}</td>
+        <td class="cell-desktop-signal"><span class="tag tag-gold">${best.resortName} (${best.score})</span></td>
+      </tr>`;
+  }
+  document.getElementById("pick-h2h-tbody").innerHTML = h2hHtml;
+}
+
+function renderDataSourcesView() {
+  const staticNws = window.STATIC_NWS_META || {};
+  const rows = [
+    {
+      feed: "NWS Dual-Point Official Forecasts",
+      provider: "NOAA / National Weather Service (GYX — Gray/Portland, ME)",
+      res: "2.5-km NDFD Grid • 12-hr periods (5 deduplicated endpoints)",
+      role: "Official narrative forecast, POP%, wind direction, and summit vs. base verification.",
+      urls: [
+        { label: `Cannon Summit ${staticNws.cannon?.summit?.gridId || ""}`, url: staticNws.cannon?.summit?.forecastUrl || "https://api.weather.gov/points/44.1566,-71.6988", ok: !!(store.cannon && store.cannon.nwsSummit) },
+        { label: `Waterville ${staticNws.waterville?.summit?.gridId || ""}`, url: staticNws.waterville?.summit?.forecastUrl || "https://api.weather.gov/points/43.9658,-71.5292", ok: !!(store.waterville && store.waterville.nwsSummit) },
+        { label: `Bretton Woods Summit ${staticNws.bretton?.summit?.gridId || ""}`, url: staticNws.bretton?.summit?.forecastUrl || "https://api.weather.gov/points/44.2428,-71.4703", ok: !!(store.bretton && store.bretton.nwsSummit) }
+      ]
+    },
+    {
+      feed: "NOAA RRFS CONUS (Rapid Refresh Forecast System)",
+      provider: "NCEP / NOAA via Open-Meteo (1 batched 9-band request)",
+      res: "3-km horizontal • Hourly • 0–72 Hours",
+      role: "Short-range summit/mid/base temps, 10m wind vectors, sky/precip state, and snowfall.",
+      urls: [
+        { label: "Cannon Summit 4,080' (1244m) RRFS", url: "https://api.open-meteo.com/v1/gfs?latitude=44.1566&longitude=-71.6988&elevation=1244&models=ncep_rrfs_conus&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&forecast_days=2", ok: !!(store.cannon && store.cannon.elevData.summit.rrfs) },
+        { label: "Waterville Summit 4,004' (1220m) RRFS", url: "https://api.open-meteo.com/v1/gfs?latitude=43.9658&longitude=-71.5292&elevation=1220&models=ncep_rrfs_conus&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&forecast_days=2", ok: !!(store.waterville && store.waterville.elevData.summit.rrfs) },
+        { label: "Bretton Woods Summit 3,100' (945m) RRFS", url: "https://api.open-meteo.com/v1/gfs?latitude=44.2428&longitude=-71.4703&elevation=945&models=ncep_rrfs_conus&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&forecast_days=2", ok: !!(store.bretton && store.bretton.elevData.summit.rrfs) }
+      ]
+    },
+    {
+      feed: "NOAA GFS Seamless + Freezing Level",
+      provider: "NCEP / NOAA Global Forecast System via Open-Meteo (1 batched request)",
+      res: "Pressure-level downscaled • Days 1–5 (9 elevation bands)",
+      role: "Extended 5-day elevation min/max temps, snowfall sums, and 0°C freezing level.",
+      urls: [
+        { label: "Cannon Summit 4,080' GFS JSON", url: "https://api.open-meteo.com/v1/gfs?latitude=44.1566&longitude=-71.6988&elevation=1244&models=gfs_seamless&hourly=temperature_2m,snowfall,freezing_level_height&daily=temperature_2m_max,temperature_2m_min,snowfall_sum&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&forecast_days=6", ok: !!(store.cannon && store.cannon.elevData.summit.gfs) }
+      ]
+    },
+    {
+      feed: "Copernicus GLO-90 24×24 DEM + Topo Map Tiles",
+      provider: "Pre-baked Local DEM + OpenTopoMap (Primary) + USGS National Map (Fallback)",
+      res: "576 elevation points/peak (0 API calls) + Zoom-13 Topo Tiles",
+      role: "3D topographic terrain mesh & cached map drape for all 3 mountains.",
+      urls: [
+        { label: "Pre-baked DEM Bundle (assets/dem-data.js)", url: "./assets/dem-data.js", ok: !!(window.STATIC_DEM_DATA && window.STATIC_DEM_DATA.cannon && window.STATIC_DEM_DATA.waterville && window.STATIC_DEM_DATA.bretton) }
+      ]
+    }
+  ];
+
+  document.getElementById("sources-endpoint-tbody").innerHTML = rows.map((r) => {
+    const linksHtml = r.urls.map((u) => {
+      const statusTag = u.ok
+        ? `<span class="tag tag-cold" style="margin-right:6px;">ACTIVE</span>`
+        : `<span class="tag tag-wind" style="margin-right:6px;">PENDING</span>`;
+      return `<div style="margin-bottom:6px;">${statusTag}<a class="endpoint-link" href="${u.url}" target="_blank" rel="noopener">${u.label} &#8599;</a></div>`;
+    }).join("");
+
+    return `
+      <tr>
+        <td><strong>${r.feed}</strong></td>
+        <td style="color:var(--muted);">${r.provider}</td>
+        <td style="font-family:'JetBrains Mono',monospace; font-size:0.78rem;">${r.res}</td>
+        <td>${r.role}</td>
+        <td>${linksHtml}</td>
+      </tr>`;
+  }).join("");
+}
+
+function drawChart() {
+  const resortKey = (activeView === "pick" || activeView === "sources") ? "cannon" : activeView;
+  const dataPack = store[resortKey];
+  if (!dataPack) return;
+
+  const resort = dataPack.resort;
+  document.getElementById("chart-subtitle").textContent =
+    `${resort.name} — NOAA RRFS (3km) downscaled to ${resort.elevations[0].feet.toLocaleString()}', ${resort.elevations[1].feet.toLocaleString()}', and ${resort.elevations[2].feet.toLocaleString()}' • Dashed red line = 32°F`;
+
+  const canvas = document.getElementById("tempChart");
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width) return;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+
+  const W = rect.width;
+  const H = rect.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const sumSrc = dataPack.elevData.summit.rrfs || dataPack.elevData.summit.gfs;
+  const midSrc = dataPack.elevData.mid.rrfs || dataPack.elevData.mid.gfs;
+  const baseSrc = dataPack.elevData.base.rrfs || dataPack.elevData.base.gfs;
+
+  const hours = Math.min(48, sumSrc.hourly.time.length);
+  const times = sumSrc.hourly.time.slice(0, hours);
+  const sTemps = sumSrc.hourly.temperature_2m.slice(0, hours);
+  const mTemps = midSrc.hourly.temperature_2m.slice(0, hours);
+  const bTemps = baseSrc.hourly.temperature_2m.slice(0, hours);
+
+  const allVals = [...sTemps, ...mTemps, ...bTemps, 32].filter((v) => v != null);
+  const minV = Math.floor((Math.min(...allVals) - 3) / 5) * 5;
+  const maxV = Math.ceil((Math.max(...allVals) + 3) / 5) * 5;
+
+  const isNarrow = W < 520;
+  const padL = 40, padR = 14, padT = isNarrow ? 34 : 24, padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const xFor = (i) => padL + (i / (hours - 1)) * plotW;
+  const yFor = (v) => padT + ((maxV - v) / (maxV - minV)) * plotH;
+
+  ctx.strokeStyle = "#273759";
+  ctx.lineWidth = 1;
+  ctx.font = `${isNarrow ? 10 : 11}px 'JetBrains Mono', monospace`;
+  ctx.fillStyle = "#94a3b8";
+
+  const stepDeg = (maxV - minV) > 35 ? 10 : 5;
+  for (let v = minV; v <= maxV; v += stepDeg) {
+    const y = yFor(v);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(W - padR, y);
+    ctx.stroke();
+    ctx.fillText(v + "°", 6, y + 4);
+  }
+
+  const y32 = yFor(32);
+  ctx.save();
+  ctx.strokeStyle = "#ff3b5c";
+  ctx.setLineDash([5, 5]);
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(padL, y32);
+  ctx.lineTo(W - padR, y32);
+  ctx.stroke();
+  ctx.fillStyle = "#ff3b5c";
+  ctx.fillText("32°F FREEZE LINE", padL + 8, y32 - 5);
+  ctx.restore();
+
+  const xStep = isNarrow ? 12 : 8;
+  for (let i = 0; i < hours; i += xStep) {
+    const x = xFor(i);
+    const dt = new Date(times[i]);
+    const lbl = dt.toLocaleDateString([], { weekday: "short" }) + " " + dt.getHours() + "h";
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(lbl, Math.max(padL, Math.min(W - 58, x - 18)), H - 8);
+  }
+
+  function plotSeries(arr, color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      if (v == null) return;
+      const x = xFor(i), y = yFor(v);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  plotSeries(bTemps, "#ff7b00");
+  plotSeries(mTemps, "#ff2a85");
+  plotSeries(sTemps, "#00e5ff");
+
+  const leg = [
+    { label: `SUM ${resort.elevations[0].feet.toLocaleString()}'`, color: "#00e5ff" },
+    { label: `MID ${resort.elevations[1].feet.toLocaleString()}'`, color: "#ff2a85" },
+    { label: `BASE ${resort.elevations[2].feet.toLocaleString()}'`, color: "#ff7b00" }
+  ];
+  const itemW = isNarrow ? 94 : 114;
+  let lx = Math.max(padL, W - itemW * 3 - 8);
+  leg.forEach((item) => {
+    ctx.fillStyle = item.color;
+    ctx.fillRect(lx, 6, 9, 9);
+    ctx.fillStyle = "#f1f5f9";
+    ctx.fillText(item.label, lx + 13, 14);
+    lx += itemW;
+  });
+}
+
+window.addEventListener("resize", () => {
+  if (document.getElementById("chart-drawer").open) drawChart();
+});
+
+// =============================================================================
+// PWA SERVICE WORKER REGISTRATION (HTTPS / localhost only — skipped on file://)
+// =============================================================================
+if ("serviceWorker" in navigator && (window.location.protocol === "https:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+// =============================================================================
+// BOOTSTRAP
+// =============================================================================
+loadPreferences();
+syncTopoButtons();
+if (weatherFxOverride !== "auto") {
+  const sel = document.getElementById("fx-preview-select");
+  if (sel) sel.value = weatherFxOverride;
+  const exitBtn = document.getElementById("exit-fx-preview-btn");
+  if (exitBtn) exitBtn.classList.remove("hidden");
+}
+// Sync active tab UI before loading data
+switchView(activeView);
+loadAllData({ forceLive: false });

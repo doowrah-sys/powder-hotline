@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Harwood White Mountain Powder Hotline // Alpine Telemetry Tracker</title>
+  <meta name="description" content="Live elevation-specific ski weather, 3D topographic wind & snow engine, and 5-day advisor for Cannon Mountain, Waterville Valley, and Bretton Woods." />
+  <meta name="theme-color" content="#0c1220" />
+
+  <!-- iOS & Android PWA / Home-Screen App Metadata -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Powder Hotline" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./assets/icon-192.png" />
+
+  <!-- Open Graph / iMessage Link Preview -->
+  <meta property="og:title" content="Harwood White Mountain Powder Hotline" />
+  <meta property="og:description" content="Live 3D mountain weather & 5-day ski advisor for Cannon Mountain, Waterville Valley, and Bretton Woods, NH." />
+  <meta property="og:type" content="website" />
+
+  <link rel="stylesheet" href="./assets/styles.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js';document.head.appendChild(s);"></script>
+</head>
+<body>
+  <div class="container">
+    <div class="retro-stripe"></div>
+
+    <header>
+      <div class="brand-wrap">
+        <div class="retro-badge" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none">
+            <circle cx="25" cy="10" r="5" fill="#ff7b00" />
+            <path d="M3 29L14 11L21 21L26 15L33 29H3Z" fill="#00e5ff" fill-opacity="0.25" stroke="#00e5ff" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M11 16L14 11L17 16L14 14.5L11 16Z" fill="#ffffff"/>
+            <path d="M2 32H34" stroke="#ff2a85" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Harwood White Mountain Powder Hotline</h1>
+          <div class="subtitle">ALPINE TELEMETRY TRACKER // NOAA RRFS (3KM) + GFS SEAMLESS DEM + DUAL NWS GRIDPOINTS</div>
+        </div>
+      </div>
+      <div class="controls">
+        <span id="overall-status" class="status-pill status-watch">SYNCING...</span>
+        <button class="primary-btn" id="refresh-btn" onclick="handleManualRefresh()">Refresh All Peaks</button>
+      </div>
+    </header>
+
+    <!-- Resort, Pick of the Week & Data Sources Toggle Bar -->
+    <div class="nav-bar">
+      <div class="resort-tabs" role="tablist">
+        <button class="tab-btn active" id="tab-cannon" onclick="switchView('cannon')">
+          Cannon Mtn <span class="tab-elev">4,080'</span>
+        </button>
+        <button class="tab-btn" id="tab-waterville" onclick="switchView('waterville')">
+          Waterville Valley <span class="tab-elev">4,004'</span>
+        </button>
+        <button class="tab-btn" id="tab-bretton" onclick="switchView('bretton')">
+          Bretton Woods <span class="tab-elev">3,100'</span>
+        </button>
+        <button class="tab-btn pick-tab" id="tab-pick" onclick="switchView('pick')">
+          &#9733; Pick of the Week
+        </button>
+        <button class="tab-btn sources-tab" id="tab-sources" onclick="switchView('sources')">
+          &#9881; Info &amp; Test Tools
+        </button>
+      </div>
+      <div class="sync-meta-wrap">
+        <span id="cache-status-pill" class="cache-pill">INIT</span>
+        <div class="subtitle" id="last-updated">SYNC: —</div>
+      </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 1: SINGLE RESORT TELEMETRY VIEW                      -->
+    <!-- ========================================================= -->
+    <div id="resort-view">
+      <div class="alert-banner">
+        <div>
+          <strong id="alert-headline">Initializing NOAA RRFS (3km), GFS Seamless &amp; Dual NWS Gridpoints...</strong>
+          <div class="subtitle" id="alert-detail">Checking cached telemetry and loading all three White Mountain resorts.</div>
+        </div>
+        <div class="subtitle" id="resort-coords-badge">CANNON MTN // 44.1566°N, 71.6988°W</div>
+      </div>
+
+      <!-- Interactive 3D Copernicus DEM Terrain & Immersive Live Weather Stage -->
+      <div class="mountain-stage">
+        <div class="stage-topbar">
+          <div class="stage-title">
+            <span>&#9650; 3D DEM Terrain &amp; Live Weather Atmosphere</span>
+            <span class="model-chip" id="stage-aspect-badge">COPERNICUS 90M DEM // LIVE 3D WIND &amp; SKY</span>
+          </div>
+          <div class="wind-legend">
+            <span>WIND INTENSITY:</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#00f5a0;"></span>Calm (&lt;12)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#00e5ff;"></span>Mod (12–22)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#ffd166;"></span>Breezy (23–34)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#ff7b00;"></span>Strong (35–44)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#ff2a85;"></span>Hold (45+ mph)</span>
+          </div>
+        </div>
+        <div class="camera-bar">
+          <div class="cam-btn-group">
+            <button class="cam-btn active" id="cam-base" onclick="setCameraPreset('base')">Alpine Slope View</button>
+            <button class="cam-btn" id="cam-iso" onclick="setCameraPreset('iso')">3D Isometric Ridge</button>
+            <button class="cam-btn" id="cam-top" onclick="setCameraPreset('top')">Top-Down Map (N Up)</button>
+            <button class="cam-btn" id="cam-side" onclick="setCameraPreset('side')">Side Elevation Profile</button>
+            <button class="cam-btn desktop-only-btn" id="toggle-wheel-zoom" onclick="window.__toggleDirectWheelZoom()">Wheel: Page Scroll</button>
+            <button class="cam-btn mobile-touch-btn" id="toggle-mobile-orbit" onclick="window.__toggleMobileTouchOrbit()">Touch: Scroll Page</button>
+            <button class="cam-btn hidden" id="exit-fx-preview-btn" style="border-color:var(--gold); color:var(--gold);" onclick="setWeatherFxOverride('auto')">Exit FX Preview</button>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div class="subtitle" id="dem-source-status">DRAG TO ORBIT &bull; 24&times;24 DEM + OPENTOPOMAP</div>
+            <!-- Subtle secondary layer switch: OpenTopoMap primary, USGS understated -->
+            <div class="topo-subtle-toggle" title="Switch topographic map layer">
+              <button class="topo-mini-btn active" id="topo-opentopomap" onclick="setTopoLayer('opentopomap')">OTM</button>
+              <button class="topo-mini-btn" id="topo-usgs" onclick="setTopoLayer('usgs')">USGS</button>
+            </div>
+          </div>
+        </div>
+        <div class="mountain-canvas-wrap" id="mountain-profile-container">
+          <!-- Back atmospheric sky / clouds / distant snowfall -->
+          <div id="atmosphere-fx-layer">
+            <canvas id="atmosphere-fx-canvas"></canvas>
+          </div>
+          <!-- 3D WebGL Copernicus DEM terrain + 3D wind streamlines + mid-depth 3D precip -->
+          <div id="terrain-3d-mount" style="width:100%; height:100%;"></div>
+          <!-- Foreground near-camera snow / rain / mist particles -->
+          <canvas id="atmosphere-fg-canvas"></canvas>
+          <!-- Projected peak/base markers -->
+          <div id="labels-3d-layer"></div>
+          <!-- Summit/Base HUD cards & Wind Compass -->
+          <div class="hud-3d-overlay" id="hud-3d-overlay"></div>
+        </div>
+      </div>
+
+      <!-- 3 Elevation Cards -->
+      <div class="grid-3" id="elevation-cards"></div>
+
+      <!-- Drawer 1: 5-Day Elevation Matrix -->
+      <details class="drawer" open>
+        <summary>
+          <span class="drawer-title"><span class="dot"></span> <span id="matrix-title">5-Day Elevation Forecast &amp; Snow-Line Matrix</span></span>
+          <span class="drawer-meta"><span>RRFS 3KM (0–72H) + GFS SEAMLESS (DAYS 4–5)</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body table-wrap">
+          <table class="responsive-forecast-table">
+            <thead>
+              <tr>
+                <th>Day</th>
+                <th id="th-base-col">Base</th>
+                <th id="th-mid-col">Mid-Mtn</th>
+                <th id="th-sum-col">Summit</th>
+                <th>Est. Snow Line</th>
+                <th>Snow (Sum / Base)</th>
+                <th>Summit Wind / Gust</th>
+                <th>Signal</th>
+              </tr>
+            </thead>
+            <tbody id="forecast-tbody">
+              <tr><td colspan="8" style="color:var(--muted);">Loading elevation matrix...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <!-- Drawer 2: 48-Hour RRFS 3km High-Res Chart -->
+      <details class="drawer" id="chart-drawer" ontoggle="if(this.open) drawChart()">
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--magenta)"></span> 48-Hour NOAA RRFS (3km) Vertical Thermal Profile</span>
+          <span class="drawer-meta"><span>EXPAND HOURLY GRAPH</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body">
+          <div class="subtitle" id="chart-subtitle" style="margin-bottom:10px;">
+            NOAA Rapid Refresh Forecast System (RRFS 3km grid) downscaled across vertical bands &bull; Dashed red line = 32°F
+          </div>
+          <canvas id="tempChart"></canvas>
+        </div>
+      </details>
+
+      <!-- Drawer 3: Dual NOAA/NWS Gridpoints (Summit vs. Base) -->
+      <details class="drawer">
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--orange)"></span> Dual NOAA / NWS Gridpoint Comparison (Summit Cell vs. Base Cell)</span>
+          <span class="drawer-meta"><span id="dual-nws-meta">API.WEATHER.GOV (GYX)</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body">
+          <div class="dual-grid" id="dual-nws-container">
+            <div class="nws-box"><div class="subtitle">Loading Summit &amp; Base NWS grid cells...</div></div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 2: PICK OF THE WEEK VIEW                             -->
+    <!-- ========================================================= -->
+    <div id="pick-view" class="hidden">
+      <div class="pick-hero" id="pick-hero-box">
+        <div class="pick-kicker">&#9733; Harwood Family Weekly Ski Advisor // 5-Day Cross-Mountain Scan</div>
+        <div class="pick-winner-title" id="pick-winner-headline">Analyzing White Mountain Telemetry...</div>
+        <div class="pick-summary" id="pick-winner-desc">
+          Comparing summit snow accumulation, snow-line elevation, cold snowmaking preservation, and summit wind-hold risk across Cannon Mountain, Waterville Valley, and Bretton Woods.
+        </div>
+        <div class="pick-stats-row" id="pick-winner-stats"></div>
+      </div>
+
+      <!-- Ranked Resort-by-Day Leaderboard -->
+      <details class="drawer" open>
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--gold)"></span> Top Ski Days Ranked Across All 3 Mountains (Next 5 Days)</span>
+          <span class="drawer-meta"><span>SCORED BY SNOW, TEMP, WIND HOLD &amp; SNOW LINE</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body table-wrap">
+          <table class="responsive-forecast-table">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Day</th>
+                <th>Mountain</th>
+                <th>Ski Score</th>
+                <th>Summit Temp</th>
+                <th>Snow (Sum / Base)</th>
+                <th>Snow Line</th>
+                <th>Summit Gusts</th>
+                <th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody id="pick-ranking-tbody">
+              <tr><td colspan="9" style="color:var(--muted);">Scoring 15 mountain-days...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <!-- Head-to-Head 5-Day Resort Matrix -->
+      <details class="drawer" open>
+        <summary>
+          <span class="drawer-title"><span class="dot"></span> Head-to-Head 5-Day Mountain Comparison</span>
+          <span class="drawer-meta"><span>CANNON VS. WATERVILLE VS. BRETTON WOODS</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body table-wrap">
+          <table class="responsive-forecast-table">
+            <thead>
+              <tr>
+                <th>Day</th>
+                <th>Cannon Mtn (4,080')</th>
+                <th>Waterville Valley (4,004')</th>
+                <th>Bretton Woods (3,100')</th>
+                <th>Best Pick for the Day</th>
+              </tr>
+            </thead>
+            <tbody id="pick-h2h-tbody">
+              <tr><td colspan="5" style="color:var(--muted);">Building head-to-head comparison...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 3: INFO, DATA SOURCES & LOCAL TEST TOOLS TAB         -->
+    <!-- ========================================================= -->
+    <div id="sources-view" class="hidden">
+      <div class="alert-banner" style="border-left-color: var(--mint);">
+        <div>
+          <strong>Telemetry Pipeline, Install Guide &amp; Local Testing Controls</strong>
+          <div class="subtitle">Pre-baked 24&times;24 Copernicus DEM + 20-min cache + static snapshot pipeline (zero 429s).</div>
+        </div>
+        <button class="secondary-btn" onclick="handleManualRefresh(true)">Force Live Sync</button>
+      </div>
+
+      <!-- Dev / Weather FX Testing Bar -->
+      <details class="drawer" open>
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--gold)"></span> Local Testing &amp; Weather Atmosphere Preview</span>
+          <span class="drawer-meta"><span>ZERO-API MOCK MODE &amp; SKY FX TESTER</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body">
+          <div class="test-tools-bar">
+            <button class="secondary-btn" id="toggle-mock-btn" onclick="toggleMockMode()">Enable Mock Mode (0 API Calls)</button>
+            <button class="secondary-btn" onclick="clearLocalCaches()">Clear Weather &amp; Topo Caches</button>
+            <label>
+              3D Sky FX Preview:
+              <select id="fx-preview-select" onchange="setWeatherFxOverride(this.value, true)">
+                <option value="auto">Auto (Live Conditions)</option>
+                <option value="heavy_snow">Heavy Snow / Powder Storm</option>
+                <option value="snow">Moderate Snowfall</option>
+                <option value="light_snow">Light Snow Showers</option>
+                <option value="bluebird">Bluebird / Sunny</option>
+                <option value="partly_cloudy">Partly Cloudy</option>
+                <option value="fog">Summit Fog / Rime Cloud</option>
+                <option value="sleet">Sleet / Freezing Mix</option>
+                <option value="rain">Rain Showers</option>
+                <option value="storm">Mountain Thunderstorm</option>
+              </select>
+            </label>
+          </div>
+          <div class="subtitle">
+            Tip: Selecting a Sky FX preview jumps straight to the mountain view so you can inspect the full-viewport snowfall, clouds, sun rays, fog, or rain. You can also append <code>?mock=1</code> or <code>?fx=heavy_snow</code> to the URL anytime.
+          </div>
+        </div>
+      </details>
+
+      <!-- Install on iPhone & Android Guide -->
+      <details class="drawer" open>
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--cyan)"></span> Install as an App on iPhone &amp; Android</span>
+          <span class="drawer-meta"><span>HOME SCREEN PWA</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body">
+          <div class="method-grid" style="margin-bottom:0;">
+            <div class="method-card">
+              <h3>iPhone / iPad (Safari)</h3>
+              <p>Open the hosted link in <strong>Safari</strong>, tap the <strong>Share</strong> icon (square with arrow), then tap <strong>Add to Home Screen</strong>. It launches full-screen like a native app with the Powder Hotline icon.</p>
+            </div>
+            <div class="method-card">
+              <h3>Android (Chrome)</h3>
+              <p>Open the hosted link in <strong>Chrome</strong>, tap the menu (<strong>&vellip;</strong>), and select <strong>Install app</strong> or <strong>Add to Home screen</strong>. Works offline with your last synced forecast.</p>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- Primary Upstream Data Sources Table -->
+      <details class="drawer" open>
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--mint)"></span> Primary Upstream Data Sources &amp; Live Endpoints</span>
+          <span class="drawer-meta"><span>NOAA / NWS + NCEP RRFS + NCEP GFS</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Source Feed</th>
+                <th>Provider / Model</th>
+                <th>Spatial &amp; Temporal Resolution</th>
+                <th>Role in Tracker</th>
+                <th>Live Endpoint &amp; Status</th>
+              </tr>
+            </thead>
+            <tbody id="sources-endpoint-tbody"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <!-- Architectural & Data Synthesis Decisions -->
+      <details class="drawer">
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--magenta)"></span> Architecture &amp; Rate-Limit Protection</span>
+          <span class="drawer-meta"><span>HOW WE PREVENT 429S &amp; MAP ERRORS</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body">
+          <div class="method-grid" style="margin-bottom:0;">
+            <div class="method-card">
+              <h3>1. Pre-Baked 24&times;24 Copernicus DEM</h3>
+              <p>All three <code>24&times;24</code> (576-point) elevation meshes are bundled statically in <code>assets/dem-data.js</code>, eliminating 18 live Open-Meteo <code>/v1/elevation</code> requests per session and preventing fake fallback cones.</p>
+            </div>
+            <div class="method-card">
+              <h3>2. Smart Caching + Static Snapshot</h3>
+              <p>When hosted, the app loads a pre-fetched <code>data/telemetry.json</code> updated every 30 minutes (0 live API calls per visitor). Locally, a 20-minute <code>localStorage</code> cache and 60-second refresh cooldown eliminate testing <code>429</code> errors.</p>
+            </div>
+            <div class="method-card">
+              <h3>3. Reliable OpenTopoMap + USGS Fallback</h3>
+              <p>Topo tiles load with an 8s timeout, per-tile retry, IndexedDB tile caching, and strict complete-grid checks (never caching partial/broken tiles). If OpenTopoMap throttles, USGS National Map Topo automatically steps in.</p>
+            </div>
+            <div class="method-card">
+              <h3>4. Pick-of-the-Week Scoring &amp; Shelter</h3>
+              <p>Each of the 15 mountain-day pairs starts at <strong>50 pts</strong> and adds <code>+6.5 pts/in</code> snow, thermal preservation bonuses, rain penalties, and terrain wind-shelter adjustments (<code>0 mph</code> Cannon, <code>3 mph</code> Waterville, <code>6 mph</code> Bretton Woods).</p>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- Shared Drawer: Custom Snow Alert Thresholds -->
+    <details class="drawer">
+      <summary>
+        <span class="drawer-title"><span class="dot" style="background:var(--gold)"></span> Custom Snow Alert &amp; Wind-Hold Triggers</span>
+        <span class="drawer-meta"><span>SAVED AUTOMATICALLY ON THIS DEVICE</span> <span class="chevron">&#9654;</span></span>
+      </summary>
+      <div class="drawer-body">
+        <div class="threshold-bar">
+          <label>Max Summit Temp (°F)
+            <input type="number" id="th-temp" value="28" onchange="onThresholdChange()" />
+          </label>
+          <label>Max Snow Line (ft)
+            <input type="number" id="th-snowline" value="2200" step="100" onchange="onThresholdChange()" />
+          </label>
+          <label>Max Summit Gusts (mph)
+            <input type="number" id="th-gust" value="40" onchange="onThresholdChange()" />
+          </label>
+          <label>Min 24h Summit Snow (in)
+            <input type="number" id="th-snow" value="2" step="0.5" onchange="onThresholdChange()" />
+          </label>
+          <button class="secondary-btn" onclick="resetThresholds()">Reset Defaults</button>
+        </div>
+      </div>
+    </details>
+
+    <footer>
+      <div>HARWOOD WHITE MOUNTAIN POWDER HOTLINE &bull; CANNON // WATERVILLE // BRETTON WOODS</div>
+      <div>NOAA RRFS (3KM) + GFS SEAMLESS + DUAL NWS NDFD &bull; MAP DATA &copy; OPENTOPOMAP / OSM / USGS</div>
+    </footer>
+  </div>
+
+  <!-- Classic script tags work identically over local file:// AND http:// / GitHub Pages -->
+  <script src="./assets/dem-data.js"></script>
+  <script src="./assets/mock-data.js"></script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>

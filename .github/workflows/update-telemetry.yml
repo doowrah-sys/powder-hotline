@@ -1,0 +1,33 @@
+name: Update White Mountain Telemetry Snapshot
+
+on:
+  schedule:
+    # Runs every 30 minutes at :12 and :42 (offset from top-of-hour API spikes)
+    - cron: "12,42 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-telemetry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Fetch live weather telemetry snapshot
+        run: node scripts/fetch-telemetry.mjs
+
+      - name: Commit updated data/telemetry.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/telemetry.json
+          git diff --cached --quiet || git commit -m "chore: refresh mountain telemetry snapshot"
+          git push
