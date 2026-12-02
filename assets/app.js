@@ -789,8 +789,13 @@ function switchView(viewId) {
   activeView = viewId;
   savePreferences();
 
+  const mobileViewSel = document.getElementById("mobile-view-select");
+  if (mobileViewSel && mobileViewSel.value !== viewId) mobileViewSel.value = viewId;
+
   if (["cannon", "waterville", "bretton"].includes(viewId)) {
     activeCamPreset = "base";
+    const mobileCamSel = document.getElementById("mobile-cam-select");
+    if (mobileCamSel) mobileCamSel.value = "base";
     ["iso", "base", "top", "side"].forEach((id) => {
       const b = document.getElementById("cam-" + id);
       if (b) b.classList.toggle("active", id === "base");
@@ -1362,6 +1367,8 @@ function getSnowSpriteTexture() {
 
 function setCameraPreset(preset) {
   activeCamPreset = preset;
+  const mobileCamSel = document.getElementById("mobile-cam-select");
+  if (mobileCamSel && mobileCamSel.value !== preset) mobileCamSel.value = preset;
   ["iso", "base", "top", "side"].forEach((id) => {
     const b = document.getElementById("cam-" + id);
     if (b) b.classList.toggle("active", id === preset);

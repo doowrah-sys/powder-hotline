@@ -52,6 +52,16 @@
 
     <!-- Resort, Pick of the Week & Data Sources Toggle Bar -->
     <div class="nav-bar">
+      <div class="mobile-select-wrap mobile-view-nav">
+        <label class="mobile-select-label" for="mobile-view-select">VIEW</label>
+        <select id="mobile-view-select" class="mobile-select" aria-label="Select mountain or page" onchange="switchView(this.value)">
+          <option value="cannon">&#9650; Cannon Mountain (4,080')</option>
+          <option value="waterville">&#9650; Waterville Valley (4,004')</option>
+          <option value="bretton">&#9650; Bretton Woods (3,100')</option>
+          <option value="pick">&#9733; Pick of the Week</option>
+          <option value="sources">&#9881; Info &amp; Test Tools</option>
+        </select>
+      </div>
       <div class="resort-tabs" role="tablist">
         <button class="tab-btn active" id="tab-cannon" onclick="switchView('cannon')">
           Cannon Mtn <span class="tab-elev">4,080'</span>
@@ -104,16 +114,27 @@
           </div>
         </div>
         <div class="camera-bar">
-          <div class="cam-btn-group">
+          <div class="cam-btn-group desktop-cam-btns">
             <button class="cam-btn active" id="cam-base" onclick="setCameraPreset('base')">Alpine Slope View</button>
             <button class="cam-btn" id="cam-iso" onclick="setCameraPreset('iso')">3D Isometric Ridge</button>
             <button class="cam-btn" id="cam-top" onclick="setCameraPreset('top')">Top-Down Map (N Up)</button>
             <button class="cam-btn" id="cam-side" onclick="setCameraPreset('side')">Side Elevation Profile</button>
             <button class="cam-btn desktop-only-btn" id="toggle-wheel-zoom" onclick="window.__toggleDirectWheelZoom()">Wheel: Page Scroll</button>
-            <button class="cam-btn mobile-touch-btn" id="toggle-mobile-orbit" onclick="window.__toggleMobileTouchOrbit()">Touch: Scroll Page</button>
-            <button class="cam-btn hidden" id="exit-fx-preview-btn" style="border-color:var(--gold); color:var(--gold);" onclick="setWeatherFxOverride('auto')">Exit FX Preview</button>
           </div>
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div class="mobile-cam-controls">
+            <div class="mobile-select-wrap mobile-cam-select-wrap">
+              <label class="mobile-select-label" for="mobile-cam-select">3D CAM</label>
+              <select id="mobile-cam-select" class="mobile-select mobile-select-compact" aria-label="Select 3D camera angle" onchange="setCameraPreset(this.value)">
+                <option value="base">Alpine Slope View</option>
+                <option value="iso">3D Isometric Ridge</option>
+                <option value="top">Top-Down Map (N Up)</option>
+                <option value="side">Side Elevation Profile</option>
+              </select>
+            </div>
+            <button class="cam-btn mobile-touch-btn" id="toggle-mobile-orbit" onclick="window.__toggleMobileTouchOrbit()">Touch: Scroll Page</button>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;" class="cam-meta-row">
+            <button class="cam-btn hidden" id="exit-fx-preview-btn" style="border-color:var(--gold); color:var(--gold);" onclick="setWeatherFxOverride('auto')">Exit FX Preview</button>
             <div class="subtitle" id="dem-source-status">DRAG TO ORBIT &bull; 24&times;24 DEM + OPENTOPOMAP</div>
             <!-- Subtle secondary layer switch: OpenTopoMap primary, USGS understated -->
             <div class="topo-subtle-toggle" title="Switch topographic map layer">
