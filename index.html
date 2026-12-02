@@ -136,10 +136,13 @@
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;" class="cam-meta-row">
             <button class="cam-btn hidden" id="exit-fx-preview-btn" style="border-color:var(--gold); color:var(--gold);" onclick="setWeatherFxOverride('auto')">Exit FX Preview</button>
             <div class="subtitle" id="dem-source-status">DRAG TO ORBIT &bull; 24&times;24 DEM + OPENTOPOMAP</div>
-            <!-- Subtle secondary layer switch: OpenTopoMap primary, USGS understated -->
-            <div class="topo-subtle-toggle" title="Switch topographic map layer">
-              <button class="topo-mini-btn active" id="topo-opentopomap" onclick="setTopoLayer('opentopomap')">OTM</button>
-              <button class="topo-mini-btn" id="topo-usgs" onclick="setTopoLayer('usgs')">USGS</button>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <button class="topo-mini-btn lift-toggle-btn active" id="toggle-lift-names" onclick="toggleLiftNames()" title="Show or hide ski lift names on the 3D map">Lift Names: On</button>
+              <!-- Subtle secondary layer switch: OpenTopoMap primary, USGS understated -->
+              <div class="topo-subtle-toggle" title="Switch topographic map layer">
+                <button class="topo-mini-btn active" id="topo-opentopomap" onclick="setTopoLayer('opentopomap')">OTM</button>
+                <button class="topo-mini-btn" id="topo-usgs" onclick="setTopoLayer('usgs')">USGS</button>
+              </div>
             </div>
           </div>
         </div>

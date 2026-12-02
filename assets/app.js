@@ -19,8 +19,8 @@ const RESORTS = {
       peaks: [
         { name: "CANNON SUMMIT 4,080'", lat: 44.1566, lon: -71.6988, color: "#00e5ff", type: "peak" },
         { name: "MITTERSILL 3,650'",    lat: 44.1628, lon: -71.7165, color: "#7dd3fc", type: "peak" },
-        { name: "PEABODY BASE 1,900'",  lat: 44.1767, lon: -71.7013, color: "#ff7b00", type: "base" },
-        { name: "TRAM BASE",            lat: 44.1755, lon: -71.6897, color: "#ffd166", type: "base" }
+        { name: "PEABODY BASE 1,900'",  lat: 44.1769, lon: -71.7017, color: "#ff7b00", type: "base" },
+        { name: "TRAM BASE",            lat: 44.1702, lon: -71.6888, color: "#ffd166", type: "base" }
       ]
     },
     elevations: [
@@ -36,16 +36,15 @@ const RESORTS = {
     region: "Mt. Tecumseh, NH",
     viewerUphillDeg: 315,
     trailMapUrl: "https://www.waterville.com/maps",
-    summitCoords: { lat: 43.9658, lon: -71.5292 },
-    baseCoords:   { lat: 43.9612, lon: -71.5220 },
-    demSpan:      { lat: 0.034, lon: 0.044 },
+    summitCoords: { lat: 43.9598, lon: -71.5520 },
+    baseCoords:   { lat: 43.9653, lon: -71.5288 },
+    demSpan:      { lat: 0.032, lon: 0.044 },
     windShelterBonus: 3,
     geoFeatures: {
       peaks: [
-        { name: "MT. TECUMSEH 4,004'", lat: 43.9650, lon: -71.5280, color: "#00e5ff", type: "peak" },
-        { name: "GREEN PEAK 3,150'",   lat: 43.9545, lon: -71.5255, color: "#7dd3fc", type: "peak" },
-        { name: "HIGH COUNTRY RIDGE",  lat: 43.9672, lon: -71.5335, color: "#a5f3fc", type: "peak" },
-        { name: "VALLEY BASE 1,820'",  lat: 43.9615, lon: -71.5222, color: "#ff7b00", type: "base" }
+        { name: "MT. TECUMSEH 4,004'", lat: 43.9594, lon: -71.5558, color: "#00e5ff", type: "peak" },
+        { name: "GREEN PEAK 3,150'",   lat: 43.9544, lon: -71.5360, color: "#7dd3fc", type: "peak" },
+        { name: "VALLEY BASE 1,820'",  lat: 43.9653, lon: -71.5288, color: "#ff7b00", type: "base" }
       ]
     },
     elevations: [
@@ -95,6 +94,7 @@ const DEFAULT_THRESHOLDS = { temp: 28, snowline: 2200, gust: 40, snow: 2 };
 let activeView = "cannon";
 let activeCamPreset = "base";
 let activeTopoLayer = "opentopomap";
+let showLiftNames = true;
 let activeChartMetric = "temp";
 let chartHoverIndex = null;
 let chartMetaCache = null;
@@ -142,6 +142,9 @@ function loadPreferences() {
     if (["temp", "snow", "wind", "snowline", "windchill", "wetbulb", "sky"].includes(prefs.chartMetric)) {
       activeChartMetric = prefs.chartMetric;
     }
+    if (typeof prefs.showLiftNames === "boolean") {
+      showLiftNames = prefs.showLiftNames;
+    }
   }
   const th = safeGetLocal(STORAGE_KEYS.THRESHOLDS) || DEFAULT_THRESHOLDS;
   const setVal = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
@@ -165,7 +168,8 @@ function savePreferences() {
   safeSetLocal(STORAGE_KEYS.PREFS, {
     topoLayer: activeTopoLayer,
     activeView: activeView === "sources" ? "cannon" : activeView,
-    chartMetric: activeChartMetric
+    chartMetric: activeChartMetric,
+    showLiftNames
   });
 }
 
@@ -837,6 +841,19 @@ function syncTopoButtons() {
   if (usgsBtn) usgsBtn.classList.toggle("active", activeTopoLayer === "usgs");
 }
 
+function syncLiftToggleButton() {
+  const btn = document.getElementById("toggle-lift-names");
+  if (!btn) return;
+  btn.textContent = showLiftNames ? "Lift Names: On" : "Lift Names: Off";
+  btn.classList.toggle("active", showLiftNames);
+}
+
+function toggleLiftNames() {
+  showLiftNames = !showLiftNames;
+  savePreferences();
+  syncLiftToggleButton();
+}
+
 // =============================================================================
 // IMMERSIVE FULL-VIEWPORT ATMOSPHERE ENGINE (SKY, CLOUDS, SNOW, RAIN, FOG, SUN)
 // Fills the entire blank sky & depth of the 3D topo window!
@@ -1298,11 +1315,19 @@ async function fetchResortDEM(resort) {
   return { gridN, centerLat, centerLon, spanLat, spanLon, elevMeters: fallback, isRealDEM: false };
 }
 
+// Exact Web Mercator projection matching the draped OpenTopoMap / USGS canvas UVs pixel-for-pixel
 function latLonToSceneXZ(lat, lon, dem) {
   const worldSize = 14;
-  const x = ((lon - dem.centerLon) / dem.spanLon) * worldSize;
-  const z = ((dem.centerLat - lat) / dem.spanLat) * worldSize;
-  return { x, z };
+  const minLat = dem.centerLat - dem.spanLat / 2;
+  const maxLat = dem.centerLat + dem.spanLat / 2;
+  const minLon = dem.centerLon - dem.spanLon / 2;
+  const maxLon = dem.centerLon + dem.spanLon / 2;
+  const u = (lon - minLon) / (maxLon - minLon);
+  const yTop = latLonToTile(maxLat, minLon, 13).y;
+  const yBot = latLonToTile(minLat, maxLon, 13).y;
+  const yPt = latLonToTile(lat, lon, 13).y;
+  const v = (yPt - yTop) / (yBot - yTop);
+  return { x: (u - 0.5) * worldSize, z: (v - 0.5) * worldSize };
 }
 
 function sampleTerrainY(x, z, dem, minM, verticalScale) {
@@ -1639,6 +1664,10 @@ function init3DEngineIfNeeded() {
     const sorted = [...projectedLabels].sort((a, b) => (a.priority || 10) - (b.priority || 10));
     for (let i = 0; i < sorted.length; i++) {
       const item = sorted[i];
+      if (item.isLift && !showLiftNames) {
+        item.el.style.opacity = "0";
+        continue;
+      }
       tempV.copy(item.worldPos).project(camera);
       if (tempV.z > 1 || tempV.x < -0.96 || tempV.x > 0.96 || tempV.y < -0.94 || tempV.y > 0.94) {
         item.el.style.opacity = "0";
@@ -1943,7 +1972,7 @@ function dataUrlToTexture(dataUrl) {
 
 // Bulletproof topo texture loader: memory cache -> IndexedDB -> primary provider -> automatic USGS/OTM fallback -> synthetic relief (uncached)
 async function buildTopoMapTexture(resortObj, demGrid, primaryLayer) {
-  const primaryKey = `${resortObj.id}_${primaryLayer}_v1`;
+  const primaryKey = `${resortObj.id}_${primaryLayer}_v2`;
   if (topoTextureCache[primaryKey]) {
     return { tex: topoTextureCache[primaryKey], sourceLabel: primaryLayer === "usgs" ? "USGS TOPO" : "OPENTOPOMAP" };
   }
@@ -1971,7 +2000,7 @@ async function buildTopoMapTexture(resortObj, demGrid, primaryLayer) {
 
   // 3. Automatic fallback to secondary live topo provider (never caches under primary key!)
   const fallbackLayer = primaryLayer === "opentopomap" ? "usgs" : "opentopomap";
-  const fallbackKey = `${resortObj.id}_${fallbackLayer}_v1`;
+  const fallbackKey = `${resortObj.id}_${fallbackLayer}_v2`;
   if (topoTextureCache[fallbackKey]) {
     return { tex: topoTextureCache[fallbackKey], sourceLabel: fallbackLayer === "usgs" ? "USGS TOPO (FALLBACK)" : "OPENTOPOMAP (FALLBACK)" };
   }
@@ -2131,14 +2160,14 @@ async function renderMountainProfileOverlay(dataPack) {
   const labelsLayer = document.getElementById("labels-3d-layer");
   if (labelsLayer) labelsLayer.innerHTML = "";
 
-  function register3DLabel(text, worldPos, cssClass, colorHexStr, priority = 10) {
+  function register3DLabel(text, worldPos, cssClass, colorHexStr, priority = 10, isLift = false) {
     if (!labelsLayer) return;
     const div = document.createElement("div");
     div.className = `label-3d-tag ${cssClass}`;
     if (colorHexStr) div.style.setProperty("--tag-col", colorHexStr);
     div.textContent = text;
     labelsLayer.appendChild(div);
-    scene3D.projectedLabels.push({ el: div, worldPos, priority, textLen: text.length });
+    scene3D.projectedLabels.push({ el: div, worldPos, priority, isLift, textLen: text.length });
   }
 
   const worldSize = 14;
@@ -2359,7 +2388,82 @@ async function renderMountainProfileOverlay(dataPack) {
     }
   }
 
-  // 6. Peak & Base Markers + Projected 3D Labels
+  // 6. Exact OpenStreetMap 3D Ski Lifts (Elevated Haul Cables + 3D Pylon Towers + Toggleable Lift Names)
+  const osmLifts = (window.STATIC_LIFTS_DATA && window.STATIC_LIFTS_DATA[resort.id]) || [];
+  if (osmLifts.length) {
+    const pylonMat = new THREE.MeshBasicMaterial({ color: 0xffb36b, transparent: true, opacity: 0.65 });
+    const halfW = worldSize / 2 - 0.1;
+
+    osmLifts.forEach((lift, lIdx) => {
+      if (!lift.points || lift.points.length < 2) return;
+      const isSignature = lift.type === "cable_car" || lift.type === "gondola";
+      const cableH = isSignature ? 0.25 : 0.19;
+      // Warm, pleasant semi-transparent alpine orange floating cleanly above OpenTopoMap's black lift line
+      const liftOrange = isSignature ? "#ff7b1a" : "#ff9436";
+      const colHex = new THREE.Color(liftOrange).getHex();
+
+      // Convert exact OSM nodes to 3D terrain points (filtering any outside DEM box)
+      const node3Ds = [];
+      lift.points.forEach(([lat, lon]) => {
+        const xz = latLonToSceneXZ(lat, lon, dem);
+        if (Math.abs(xz.x) > halfW || Math.abs(xz.z) > halfW) return;
+        const gy = sampleTerrainY(xz.x, xz.z, dem, minM, verticalScale);
+        node3Ds.push({ x: xz.x, gy, z: xz.z, y: gy + cableH });
+      });
+      if (node3Ds.length < 2) return;
+
+      // Single sleek elevated semi-transparent orange haul-rope cable
+      const curvePts = node3Ds.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      const liftCurve = new THREE.CatmullRomCurve3(curvePts);
+      const segs = Math.max(12, node3Ds.length * 3);
+
+      const cableMat = new THREE.MeshBasicMaterial({
+        color: colHex,
+        transparent: true,
+        opacity: isSignature ? 0.80 : 0.72
+      });
+      scene3D.dynamicGroup.add(new THREE.Mesh(
+        new THREE.TubeGeometry(liftCurve, segs, isSignature ? 0.032 : 0.023, 6, false),
+        cableMat
+      ));
+
+      // 3D Vertical Lift Towers / Pylons along the lift line for crisp 3D relief
+      const maxTowers = 8;
+      const towerStep = Math.max(1, Math.ceil((node3Ds.length - 2) / maxTowers));
+      const termMat = new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.84 });
+      for (let t = 0; t < node3Ds.length; t++) {
+        const isTerminal = t === 0 || t === node3Ds.length - 1;
+        if (!isTerminal && t % towerStep !== 0) continue;
+        const p = node3Ds[t];
+        const postH = cableH + 0.04;
+        const postR = isTerminal ? 0.044 : 0.020;
+        const postGeom = new THREE.CylinderGeometry(postR * 0.75, postR, postH, 6);
+        const post = new THREE.Mesh(postGeom, isTerminal ? termMat : pylonMat);
+        post.position.set(p.x, p.gy + postH / 2 - 0.02, p.z);
+        scene3D.dynamicGroup.add(post);
+
+        if (!isTerminal) {
+          const armGeom = new THREE.BoxGeometry(0.10, 0.016, 0.020);
+          const arm = new THREE.Mesh(armGeom, pylonMat);
+          arm.position.set(p.x, p.y, p.z);
+          scene3D.dynamicGroup.add(arm);
+        }
+      }
+
+      // Floating 3D lift name label at midpoint (toggled cleanly by Lift Names button!)
+      const midPt = liftCurve.getPointAt(0.5);
+      register3DLabel(
+        lift.name.toUpperCase(),
+        new THREE.Vector3(midPt.x, midPt.y + 0.16, midPt.z),
+        "label-3d-lift",
+        liftOrange,
+        isSignature ? 12 : 20 + lIdx,
+        true
+      );
+    });
+  }
+
+  // 7. Peak & Base Markers + Projected 3D Labels
   if (resort.geoFeatures && resort.geoFeatures.peaks) {
     resort.geoFeatures.peaks.forEach((pk) => {
       const xz = latLonToSceneXZ(pk.lat, pk.lon, dem);
@@ -3555,6 +3659,7 @@ if ("serviceWorker" in navigator && (window.location.protocol === "https:" || wi
 // =============================================================================
 loadPreferences();
 syncTopoButtons();
+syncLiftToggleButton();
 const chartSelInit = document.getElementById("chart-metric-select");
 if (chartSelInit) chartSelInit.value = activeChartMetric;
 if (weatherFxOverride !== "auto") {

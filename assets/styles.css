@@ -451,6 +451,20 @@ button.secondary-btn:hover {
   color: #cbd5e1;
 }
 
+.lift-toggle-btn {
+  border: 1px solid rgba(39, 55, 89, 0.85);
+  background: rgba(12, 18, 32, 0.72);
+  border-radius: 5px;
+  padding: 4px 8px;
+  min-height: 28px;
+}
+
+.lift-toggle-btn.active {
+  border-color: rgba(255, 148, 54, 0.55);
+  background: rgba(255, 148, 54, 0.14);
+  color: #ffb36b;
+}
+
 /* Mobile-only dropdown navigation & 3D controls (hidden on desktop) */
 .mobile-view-nav,
 .mobile-cam-controls,
@@ -787,6 +801,16 @@ button.secondary-btn:hover {
   background: rgba(9, 16, 30, 0.66);
   border-left: 2px solid #ff7b00;
   color: #cbd5e1;
+}
+
+.label-3d-lift {
+  transform: translate(-50%, -50%);
+  background: rgba(9, 16, 30, 0.62);
+  border-left: 2px solid var(--tag-col, #ff9436);
+  color: #ffd0a6;
+  font-size: 0.56rem;
+  font-weight: 600;
+  padding: 1px 5px;
 }
 
 @keyframes sunRaySpin {
