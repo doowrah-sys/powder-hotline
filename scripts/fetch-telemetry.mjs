@@ -83,14 +83,14 @@ async function main() {
     `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&hourly=temperature_2m,dew_point_2m,relative_humidity_2m,precipitation,rain,snowfall,weather_code,cloud_cover,visibility,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&daily=temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max`
-    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=6`;
+    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&past_days=2&forecast_days=6`;
 
   const gfsBatchUrl = `https://api.open-meteo.com/v1/gfs?latitude=${lats}&longitude=${lons}&elevation=${elevs}&models=gfs_seamless${commonParams}`;
   const stdBatchUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&elevation=${elevs}${commonParams}`;
   const rrfsBatchUrl = `https://api.open-meteo.com/v1/gfs?latitude=${lats}&longitude=${lons}&elevation=${elevs}&models=ncep_rrfs_conus`
     + `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&hourly=temperature_2m,dew_point_2m,relative_humidity_2m,precipitation,rain,snowfall,weather_code,cloud_cover,visibility,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
-    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=3`;
+    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&past_days=2&forecast_days=3`;
 
   console.log("Fetching GFS Seamless 9-band batch...");
   let gfsArray = await fetchJson(gfsBatchUrl).catch(() => null);

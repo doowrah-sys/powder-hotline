@@ -44,7 +44,7 @@
         </div>
       </div>
       <div class="controls">
-        <span id="overall-status" class="status-pill status-watch">SYNCING...</span>
+        <button id="overall-status" class="status-pill status-watch status-pill-btn" onclick="jumpToTodayBest()" title="Today's 8am–4pm ski call across all 3 peaks — click to view Pick of the Week">SYNCING...</button>
         <button class="secondary-btn hidden" id="install-pwa-btn" onclick="triggerPwaInstall()">+ Install App</button>
         <button class="primary-btn" id="refresh-btn" onclick="handleManualRefresh()">Refresh All Peaks</button>
       </div>
@@ -89,12 +89,24 @@
     <!-- VIEW 1: SINGLE RESORT TELEMETRY VIEW                      -->
     <!-- ========================================================= -->
     <div id="resort-view">
-      <div class="alert-banner">
-        <div>
-          <strong id="alert-headline">Initializing NOAA RRFS (3km), GFS Seamless &amp; Dual NWS Gridpoints...</strong>
-          <div class="subtitle" id="alert-detail">Checking cached telemetry and loading all three White Mountain resorts.</div>
+      <div class="alert-banner mountain-status-banner" id="mountain-status-banner">
+        <div class="mountain-status-main">
+          <div class="mountain-status-top">
+            <span class="tag tag-cold" id="mountain-live-badge">SYNCING</span>
+            <strong id="alert-headline">Loading Current Mountain Conditions...</strong>
+          </div>
+          <div class="subtitle mountain-today-line" id="alert-detail">Fetching today's ski-day forecast (8am–4pm) and 48-hour snowfall totals.</div>
         </div>
-        <div class="subtitle" id="resort-coords-badge">CANNON MTN // 44.1566°N, 71.6988°W</div>
+        <div class="snow-history-boxes" id="snow-history-boxes">
+          <div class="snow-stat-pill">
+            <span class="snow-stat-label">PAST 24H</span>
+            <span class="snow-stat-val" id="past-24h-snow">—</span>
+          </div>
+          <div class="snow-stat-pill">
+            <span class="snow-stat-label">PAST 48H</span>
+            <span class="snow-stat-val" id="past-48h-snow">—</span>
+          </div>
+        </div>
       </div>
 
       <!-- Interactive 3D Copernicus DEM Terrain & Immersive Live Weather Stage -->
@@ -181,7 +193,7 @@
                 <th id="th-sum-col">Summit</th>
                 <th>Est. Snow Line</th>
                 <th>Snow (Sum / Base)</th>
-                <th>Summit Wind / Gust</th>
+                <th>Ski-Day Wind (8a–4p)</th>
                 <th>Signal</th>
               </tr>
             </thead>

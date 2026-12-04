@@ -6,16 +6,18 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
   const fmtDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 
   const dailyTimes = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = -2; i < 6; i++) {
     const d = new Date(now);
     d.setDate(now.getDate() + i);
     dailyTimes.push(fmtDate(d));
   }
 
+  // Include 48h past + 72h future hourly slots so Past 24h / Past 48h snow totals & 48h charts work in Mock Mode
   const hourlyTimes = [];
   const startHour = new Date(now);
   startHour.setMinutes(0, 0, 0);
-  for (let h = 0; h < 72; h++) {
+  startHour.setHours(startHour.getHours() - 48);
+  for (let h = 0; h < 120; h++) {
     const d = new Date(startHour.getTime() + h * 3600000);
     hourlyTimes.push(`${fmtDate(d)}T${pad2(d.getHours())}:00`);
   }
@@ -35,13 +37,18 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
     const gusts = [];
     const dirs = [];
     for (let h = 0; h < hourlyTimes.length; h++) {
+      const relH = h - 48; // 0 = current hour, negative = past 48h
       const diurnal = Math.sin(((h - 6) / 24) * Math.PI * 2) * amp;
       const t = Math.round((baseTemp + diurnal) * 10) / 10;
-      const sn = h < 18 ? snowPerHr * (0.65 + 0.55 * Math.sin((h / 18) * Math.PI)) : (h >= 34 && h < 46 ? snowPerHr * 0.5 : 0);
-      const rn = (t > 33 && h >= 22 && h < 26) ? 0.04 : 0;
+      let sn = 0;
+      if (relH < -24) sn = (h % 3 === 0) ? snowPerHr * 0.45 : 0; // Past 24-48h light refresher
+      else if (relH < 0) sn = (relH >= -14) ? snowPerHr * 0.65 : snowPerHr * 0.15; // Past 24h fresh storm
+      else if (relH < 18) sn = snowPerHr * (0.65 + 0.55 * Math.sin((relH / 18) * Math.PI));
+      else if (relH >= 34 && relH < 46) sn = snowPerHr * 0.5;
+      const rn = (t > 33 && relH >= 22 && relH < 26) ? 0.04 : 0;
       const pr = Math.round((sn * 0.1 + rn) * 100) / 100;
       const cc = sn > 0 ? Math.min(100, Math.round(82 + Math.sin(h * 0.3) * 16))
-        : (h >= 20 && h < 32 ? Math.max(8, Math.round(18 + Math.sin(h * 0.45) * 14)) : Math.round(52 + Math.sin(h * 0.35) * 28));
+        : (relH >= 20 && relH < 32 ? Math.max(8, Math.round(18 + Math.sin(h * 0.45) * 14)) : Math.round(52 + Math.sin(h * 0.35) * 28));
       const rh = Math.max(42, Math.min(98, Math.round(baseRh - (100 - cc) * 0.28)));
       const dew = Math.round((t - ((100 - rh) / 5) * 1.8) * 10) / 10;
       const visibilityM = sn > 0.2 ? 1200 : sn > 0 ? 3600 : cc < 30 ? 24000 : 14000;
@@ -67,6 +74,7 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
     const s = makeSeries(
       cfg.curTemp, cfg.amp || 4.5, cfg.snowRate, cfg.wind, cfg.gust, cfg.windDir, cfg.flM, cfg.rh
     );
+    const padPast = (arr) => [arr[0], arr[0], ...arr];
     const current = {
       temperature_2m: cfg.curTemp,
       relative_humidity_2m: cfg.rh,
@@ -101,12 +109,12 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
       hourly: hourlyBlock,
       daily: {
         time: dailyTimes,
-        temperature_2m_min: cfg.dMin,
-        temperature_2m_max: cfg.dMax,
-        snowfall_sum: cfg.dSnow,
-        precipitation_sum: cfg.dPrecip,
-        wind_speed_10m_max: cfg.dWind,
-        wind_gusts_10m_max: cfg.dGust
+        temperature_2m_min: padPast(cfg.dMin),
+        temperature_2m_max: padPast(cfg.dMax),
+        snowfall_sum: padPast(cfg.dSnow),
+        precipitation_sum: padPast(cfg.dPrecip),
+        wind_speed_10m_max: padPast(cfg.dWind),
+        wind_gusts_10m_max: padPast(cfg.dGust)
       }
     };
     const rrfs = {

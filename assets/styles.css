@@ -274,11 +274,25 @@ button.secondary-btn:hover {
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
+.status-pill-btn {
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.status-pill-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.12);
+}
 .status-go {
   background: rgba(0, 245, 160, 0.14);
   color: var(--mint);
   border: 1.5px solid var(--mint);
   box-shadow: 0 0 14px rgba(0, 245, 160, 0.2);
+}
+.status-good {
+  background: rgba(0, 229, 255, 0.14);
+  color: var(--cyan);
+  border: 1.5px solid var(--cyan);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.18);
 }
 .status-watch {
   background: rgba(255, 209, 102, 0.14);
@@ -291,11 +305,11 @@ button.secondary-btn:hover {
   border: 1.5px solid var(--red);
 }
 
-/* Alert Banner */
+/* Mountain Current Status & Past 24h / 48h Snow Banner */
 .alert-banner {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--magenta);
+  border-left: 4px solid var(--cyan);
   border-radius: 8px;
   padding: 13px 16px;
   margin-bottom: 18px;
@@ -303,7 +317,7 @@ button.secondary-btn:hover {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 12px 18px;
 }
 
 .alert-banner strong {
@@ -311,6 +325,78 @@ button.secondary-btn:hover {
   font-size: 1.04rem;
   letter-spacing: 0.02em;
   color: #fff;
+}
+
+.mountain-status-main {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+.mountain-status-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.mountain-today-line {
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.snow-history-boxes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.snow-stat-pill {
+  background: rgba(12, 18, 32, 0.78);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 11px;
+  min-width: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.snow-stat-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.snow-stat-val {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--cyan);
+  line-height: 1.15;
+}
+
+.resort-report-links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.resort-ext-link {
+  color: var(--gold);
+  text-decoration: none;
+  border-bottom: 1px dotted rgba(255, 209, 102, 0.55);
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.resort-ext-link:hover {
+  color: #ffffff;
+  border-bottom-color: var(--cyan);
 }
 
 /* Interactive 3D Mountain Stage with Dynamic Atmospheric Sky Backdrop */
@@ -465,19 +551,19 @@ button.secondary-btn:hover {
   color: #ffb36b;
 }
 
-/* Mobile-only dropdown navigation & 3D controls (hidden on desktop) */
-.mobile-view-nav,
-.mobile-cam-controls,
-.mobile-touch-btn {
-  display: none;
-}
-
 .mobile-select-wrap {
   position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
+}
+
+/* Mobile-only dropdown navigation & 3D controls (hidden on desktop) */
+.mobile-select-wrap.mobile-view-nav,
+.mobile-cam-controls,
+.mobile-touch-btn {
+  display: none;
 }
 
 .mobile-select-label {
@@ -1495,9 +1581,11 @@ footer {
   .retro-badge { width: 42px; height: 42px; }
   .retro-badge svg { width: 26px; height: 26px; }
   .controls { width: 100%; justify-content: space-between; }
+  .snow-history-boxes { width: 100%; display: grid; grid-template-columns: repeat(2, 1fr); }
+  .snow-stat-pill { min-width: 0; }
   .nav-bar { padding: 10px; gap: 10px; }
   .resort-tabs { display: none; }
-  .mobile-view-nav { display: flex; }
+  .mobile-select-wrap.mobile-view-nav { display: flex; }
   .sync-meta-wrap { width: 100%; justify-content: space-between; }
   .camera-bar { padding: 8px 10px; gap: 8px; }
   .desktop-cam-btns { display: none; }

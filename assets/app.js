@@ -11,6 +11,11 @@ const RESORTS = {
     region: "Franconia Notch, NH",
     viewerUphillDeg: 200,
     trailMapUrl: "https://www.cannonmt.com/trail-map",
+    reportLinks: [
+      { label: "SNOW REPORT", url: "https://www.cannonmt.com/mountain-report" },
+      { label: "LIFTS & TRAILS", url: "https://www.cannonmt.com/trails-lifts" },
+      { label: "TRAIL MAP", url: "https://www.cannonmt.com/trail-map" }
+    ],
     summitCoords: { lat: 44.1566, lon: -71.6988 },
     baseCoords:   { lat: 44.1765, lon: -71.7010 },
     demSpan:      { lat: 0.032, lon: 0.042 },
@@ -36,6 +41,10 @@ const RESORTS = {
     region: "Mt. Tecumseh, NH",
     viewerUphillDeg: 315,
     trailMapUrl: "https://www.waterville.com/maps",
+    reportLinks: [
+      { label: "SNOW & TRAIL REPORT", url: "https://www.waterville.com/snow-report-maps" },
+      { label: "TRAIL MAP", url: "https://www.waterville.com/maps" }
+    ],
     summitCoords: { lat: 43.9598, lon: -71.5520 },
     baseCoords:   { lat: 43.9653, lon: -71.5288 },
     demSpan:      { lat: 0.032, lon: 0.044 },
@@ -60,6 +69,10 @@ const RESORTS = {
     region: "Crawford Notch / Rosebrook, NH",
     viewerUphillDeg: 215,
     trailMapUrl: "https://www.brettonwoods.com/plan-visit/maps/",
+    reportLinks: [
+      { label: "SNOW & TRAIL REPORT", url: "https://www.brettonwoods.com/snow-trail-report/" },
+      { label: "TRAIL MAP", url: "https://www.brettonwoods.com/plan-visit/maps/" }
+    ],
     summitCoords: { lat: 44.2428, lon: -71.4703 },
     baseCoords:   { lat: 44.2592, lon: -71.4602 },
     demSpan:      { lat: 0.036, lon: 0.048 },
@@ -81,7 +94,7 @@ const RESORTS = {
 };
 
 const STORAGE_KEYS = {
-  WEATHER_CACHE: "powder_hotline_weather_v2",
+  WEATHER_CACHE: "powder_hotline_weather_v3",
   THRESHOLDS: "powder_hotline_thresholds_v1",
   PREFS: "powder_hotline_prefs_v1"
 };
@@ -536,14 +549,14 @@ async function fetchAllResortsBatched() {
     `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&hourly=temperature_2m,dew_point_2m,relative_humidity_2m,precipitation,rain,snowfall,weather_code,cloud_cover,visibility,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&daily=temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max`
-    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=6`;
+    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&past_days=2&forecast_days=6`;
 
   const gfsBatchUrl = `https://api.open-meteo.com/v1/gfs?latitude=${lats}&longitude=${lons}&elevation=${elevs}&models=gfs_seamless${commonParams}`;
   const stdBatchUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&elevation=${elevs}${commonParams}`;
   const rrfsBatchUrl = `https://api.open-meteo.com/v1/gfs?latitude=${lats}&longitude=${lons}&elevation=${elevs}&models=ncep_rrfs_conus`
     + `&current=temperature_2m,relative_humidity_2m,precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
     + `&hourly=temperature_2m,dew_point_2m,relative_humidity_2m,precipitation,rain,snowfall,weather_code,cloud_cover,visibility,freezing_level_height,wind_speed_10m,wind_gusts_10m,wind_direction_10m`
-    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&forecast_days=3`;
+    + `&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=America%2FNew_York&past_days=2&forecast_days=3`;
 
   // Run NWS (separate host) in parallel with sequential Open-Meteo calls
   const nwsPromise = fetchAllNWSForecasts();
@@ -2059,8 +2072,11 @@ async function renderMountainProfileOverlay(dataPack) {
     atmosphereFX.configure(sumWx, sumWind, sumDirFrom);
   }
 
+  const linksHtml = (resort.reportLinks || [{ label: "OFFICIAL TRAIL MAP", url: resort.trailMapUrl }])
+    .map((lnk) => `<a href="${lnk.url}" target="_blank" rel="noopener" class="resort-ext-link">${lnk.label} &#8599;</a>`)
+    .join(' <span style="opacity:0.45;">&bull;</span> ');
   document.getElementById("stage-aspect-badge").innerHTML =
-    `${resort.name.toUpperCase()} &bull; <a href="${resort.trailMapUrl}" target="_blank" rel="noopener" style="color:var(--gold); text-decoration:underline;">OFFICIAL TRAIL MAP &#8599;</a>`;
+    `<span class="resort-report-links"><span>${resort.name.toUpperCase()}</span> <span style="opacity:0.45;">&bull;</span> ${linksHtml}</span>`;
 
   const sumToCompass = degToCompass(sumBlowToDeg);
   const baseToCompass = degToCompass(baseBlowToDeg);
@@ -2494,6 +2510,93 @@ async function renderMountainProfileOverlay(dataPack) {
 // =============================================================================
 // 5-DAY FORECAST, SCORING, VIEWS & 48-HOUR THERMAL CHART
 // =============================================================================
+let todayBestResortId = "pick";
+
+function jumpToTodayBest() {
+  switchView(todayBestResortId || "pick");
+}
+
+function getLocalDateStr(d = new Date()) {
+  const pad2 = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+// Evaluate wind strictly during ski-operations hours (8:00 AM - 4:00 PM)
+function computeSkiDayWind(hourly, dateStr, maxGustTh, fallbackWind, fallbackGust) {
+  if (!hourly || !Array.isArray(hourly.time)) {
+    const isHold = (fallbackWind >= 35) || (fallbackGust > maxGustTh + 5);
+    return { skiMaxWind: Math.round(fallbackWind || 0), skiMaxGust: Math.round(fallbackGust || 0), highWindHrs: isHold ? 3 : 0, isWindHold: isHold, hasSkiWindow: false };
+  }
+  const winds = [];
+  const gusts = [];
+  let highWindHrs = 0;
+  for (let idx = 0; idx < hourly.time.length; idx++) {
+    const t = hourly.time[idx];
+    if (!t || !t.startsWith(dateStr)) continue;
+    const hr = parseInt(t.slice(11, 13), 10);
+    if (isNaN(hr) || hr < 8 || hr > 16) continue;
+    const w = hourly.wind_speed_10m ? (hourly.wind_speed_10m[idx] || 0) : 0;
+    const g = hourly.wind_gusts_10m ? (hourly.wind_gusts_10m[idx] || 0) : 0;
+    winds.push(w);
+    gusts.push(g);
+    // Operational hold threshold: sustained >= 32 mph OR gusts > user threshold during 8a-4p
+    if (w >= 32 || g > maxGustTh) highWindHrs++;
+  }
+  if (!winds.length) {
+    const isHold = (fallbackWind >= 35) || (fallbackGust > maxGustTh + 5);
+    return { skiMaxWind: Math.round(fallbackWind || 0), skiMaxGust: Math.round(fallbackGust || 0), highWindHrs: isHold ? 3 : 0, isWindHold: isHold, hasSkiWindow: false };
+  }
+  const skiMaxWind = Math.round(Math.max(...winds));
+  const skiMaxGust = Math.round(Math.max(...gusts));
+  // Trigger Wind Hold ONLY if sustained ski-day wind >= 35 mph OR >= 2 hours of high wind/gusts between 8am-4pm
+  const isWindHold = (skiMaxWind >= 35) || (skiMaxGust > maxGustTh && highWindHrs >= 2);
+  return { skiMaxWind, skiMaxGust, highWindHrs, isWindHold, hasSkiWindow: true };
+}
+
+// Compute actual Past 24h and Past 48h Summit snowfall from hourly history (&past_days=2)
+function computeSnowHistory(dataPack) {
+  const sumPack = dataPack.elevData.summit;
+  const gfsH = sumPack.gfs && sumPack.gfs.hourly;
+  const rrfsH = sumPack.rrfs && sumPack.rrfs.hourly;
+  const nowMs = Date.now();
+  const h24Ms = 24 * 3600 * 1000;
+  const h48Ms = 48 * 3600 * 1000;
+
+  const pickBestHistory = (hObj) => {
+    if (!hObj || !Array.isArray(hObj.time) || !Array.isArray(hObj.snowfall)) return null;
+    let p24 = 0, p48 = 0, count24 = 0, count48 = 0;
+    for (let i = 0; i < hObj.time.length; i++) {
+      const ms = new Date(hObj.time[i]).getTime();
+      if (isNaN(ms) || ms > nowMs) continue;
+      const age = nowMs - ms;
+      const sn = hObj.snowfall[i] || 0;
+      if (age <= h24Ms) { p24 += sn; count24++; }
+      if (age <= h48Ms) { p48 += sn; count48++; }
+    }
+    return count48 >= 12 ? { past24h: p24, past48h: p48, count24, count48 } : null;
+  };
+
+  // Prefer RRFS when it covers full past 48h, otherwise blend/fall back to GFS
+  const rrfsHist = pickBestHistory(rrfsH);
+  const gfsHist = pickBestHistory(gfsH);
+  if (rrfsHist && rrfsHist.count48 >= 36) return { past24h: rrfsHist.past24h, past48h: rrfsHist.past48h, hasHistory: true };
+  if (gfsHist) {
+    const p24 = rrfsHist && rrfsHist.count24 >= 18 ? Math.max(rrfsHist.past24h, gfsHist.past24h) : gfsHist.past24h;
+    return { past24h: p24, past48h: Math.max(p24, gfsHist.past48h), hasHistory: true };
+  }
+  return { past24h: 0, past48h: 0, hasHistory: false };
+}
+
+// Compute upcoming Next 24h snowfall starting from current hour
+function computeNext24hSnow(src, fallbackSrc) {
+  const hObj = (src && src.hourly && src.hourly.time) ? src.hourly : (fallbackSrc && fallbackSrc.hourly);
+  if (!hObj || !Array.isArray(hObj.time) || !Array.isArray(hObj.snowfall)) return 0;
+  const nowMs = Date.now() - 30 * 60 * 1000;
+  let start = hObj.time.findIndex((t) => new Date(t).getTime() >= nowMs);
+  if (start < 0) start = 0;
+  return hObj.snowfall.slice(start, start + 24).reduce((a, b) => a + (b || 0), 0);
+}
+
 function computeResort5Day(dataPack) {
   const resort = dataPack.resort;
   const sumGfs = dataPack.elevData.summit.gfs;
@@ -2508,8 +2611,15 @@ function computeResort5Day(dataPack) {
   const maxGustTh = parseFloat(document.getElementById("th-gust").value) || 40;
   const minSnowTh = parseFloat(document.getElementById("th-snow").value) || 2;
 
+  // Locate TODAY in daily.time (handles both &past_days=2 and legacy snapshots seamlessly)
+  const todayStr = getLocalDateStr();
+  let startDayIdx = sumGfs.daily.time.findIndex((t) => t >= todayStr);
+  if (startDayIdx < 0) startDayIdx = Math.max(0, sumGfs.daily.time.length - 5);
+
   const days = [];
-  for (let i = 0; i < Math.min(5, sumGfs.daily.time.length); i++) {
+  const totalDays = Math.min(5, sumGfs.daily.time.length - startDayIdx);
+  for (let offset = 0; offset < totalDays; offset++) {
+    const i = startDayIdx + offset;
     const dateStr = sumGfs.daily.time[i];
     const dateObj = new Date(dateStr + "T12:00:00");
     const dayLabel = dateObj.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
@@ -2525,9 +2635,10 @@ function computeResort5Day(dataPack) {
     let sSnow = sumGfs.daily.snowfall_sum[i] || 0;
     let bSnow = baseGfs.daily.snowfall_sum[i] || 0;
     let sPrecip = sumGfs.daily.precipitation_sum[i] || 0;
-    let sWind = Math.round(sumGfs.daily.wind_speed_10m_max[i] || 0);
-    let sGust = Math.round(sumGfs.daily.wind_gusts_10m_max[i] || 0);
+    let fallbackWind = sumGfs.daily.wind_speed_10m_max[i] || 0;
+    let fallbackGust = sumGfs.daily.wind_gusts_10m_max[i] || 0;
     let sourceModel = "GFS";
+    let hourlyForWind = sumGfs.hourly;
 
     // Null-safe RRFS 3km blending (checks all 3 elevation bands!)
     if (sumRrfs && midRrfs && baseRrfs && sumRrfs.hourly && midRrfs.hourly && baseRrfs.hourly) {
@@ -2542,9 +2653,6 @@ function computeResort5Day(dataPack) {
         if (hSumTemps.length && hMidTemps.length && hBaseTemps.length) {
           const hSumSnow = rrfsIdxs.reduce((acc, k) => acc + (sumRrfs.hourly.snowfall[k] || 0), 0);
           const hBaseSnow = rrfsIdxs.reduce((acc, k) => acc + (baseRrfs.hourly.snowfall[k] || 0), 0);
-          const hSumWinds = rrfsIdxs.map((k) => sumRrfs.hourly.wind_speed_10m[k] || 0);
-          const hSumGusts = rrfsIdxs.map((k) => sumRrfs.hourly.wind_gusts_10m[k] || 0);
-
           sMin = Math.round(Math.min(...hSumTemps));
           sMax = Math.round(Math.max(...hSumTemps));
           mMin = Math.round(Math.min(...hMidTemps));
@@ -2553,14 +2661,21 @@ function computeResort5Day(dataPack) {
           bMax = Math.round(Math.max(...hBaseTemps));
           sSnow = Math.max(sSnow, hSumSnow);
           bSnow = Math.max(bSnow, hBaseSnow);
-          sWind = Math.round(Math.max(...hSumWinds));
-          sGust = Math.round(Math.max(...hSumGusts));
           sourceModel = "RRFS";
+          hourlyForWind = sumRrfs.hourly;
         }
       }
     }
 
-    const flSlice = (sumGfs.hourly.freezing_level_height || []).slice(i * 24, (i + 1) * 24).filter((v) => v != null);
+    // Ski-day wind & wind-hold evaluation strictly during 8:00 AM - 4:00 PM!
+    const skiWind = computeSkiDayWind(hourlyForWind, dateStr, maxGustTh, fallbackWind, fallbackGust);
+    const sWind = skiWind.skiMaxWind;
+    const sGust = skiWind.skiMaxGust;
+
+    // Match freezing level hours by exact dateStr (safe with &past_days=2)
+    const flSlice = (sumGfs.hourly.time || [])
+      .map((t, idx) => (t && t.startsWith(dateStr) ? sumGfs.hourly.freezing_level_height[idx] : null))
+      .filter((v) => v != null);
     const avgFlFt = flSlice.length ? mToFt(flSlice.reduce((a, b) => a + b, 0) / flSlice.length) : null;
     const baseElevFt = resort.elevations[2].feet;
     const snowLineFt = estimateSnowLineFt(baseElevFt, bMax, sMax, avgFlFt);
@@ -2572,31 +2687,32 @@ function computeResort5Day(dataPack) {
     else if (sMax > 38) score -= 18;
     if (sPrecip > 0.1 && snowLineFt > resort.elevations[1].feet) score -= 28;
     const effectiveGust = Math.max(0, sGust - resort.windShelterBonus);
-    if (effectiveGust > 45) score -= 30;
+    if (skiWind.isWindHold || effectiveGust > 45) score -= 30;
     else if (effectiveGust > 35) score -= 14;
     else if (effectiveGust <= 22) score += 6;
     score = Math.max(5, Math.min(99, Math.round(score)));
 
     let signalType = "cold";
     let signalText = "COLD / DRY";
-    if (sGust > maxGustTh) {
+    if (skiWind.isWindHold) {
       signalType = "wind";
-      signalText = `WIND HOLD (${sGust} MPH)`;
+      signalText = `WIND HOLD 8A–4P (${sWind}/${sGust})`;
     } else if (sSnow >= minSnowTh && sMax <= maxTempTh && snowLineFt <= maxSnowLineTh) {
       signalType = "go";
       signalText = "POWDER ALERT (GO)";
     } else if (sSnow >= 0.5 && sMax <= 32) {
       signalType = "watch";
-      signalText = `WATCH (${sSnow.toFixed(1)}")`;
+      signalText = `SNOW (${sSnow.toFixed(1)}")`;
     } else if (sPrecip > 0.1 && snowLineFt > resort.elevations[0].feet - 400) {
       signalType = "rain";
       signalText = "RAIN / WARM";
     }
 
     days.push({
-      dayIndex: i, dateStr, dayLabel, shortDay,
+      dayIndex: offset, dateStr, dayLabel, shortDay,
       resortId: resort.id, resortName: resort.shortName, summitElev: resort.elevations[0].feet,
       bMin, bMax, mMin, mMax, sMin, sMax, sSnow, bSnow, sPrecip, sWind, sGust,
+      isWindHold: skiWind.isWindHold, highWindHrs: skiWind.highWindHrs,
       snowLineFt, sourceModel, score, signalType, signalText
     });
   }
@@ -2609,24 +2725,36 @@ function renderCurrentView() {
   }
   if (!store.cannon || !store.waterville || !store.bretton) return;
 
-  const allDays = [
-    ...computeResort5Day(store.cannon),
-    ...computeResort5Day(store.waterville),
-    ...computeResort5Day(store.bretton)
-  ];
-  const anyGo = allDays.find((d) => d.signalType === "go");
-  const anyWatch = allDays.find((d) => d.signalType === "watch");
+  const todayAll = [
+    computeResort5Day(store.cannon)[0],
+    computeResort5Day(store.waterville)[0],
+    computeResort5Day(store.bretton)[0]
+  ].filter(Boolean);
+
+  const rankedToday = [...todayAll].sort((a, b) => b.score - a.score);
+  const bestToday = rankedToday[0];
+  const allWindHoldToday = todayAll.length > 0 && todayAll.every((d) => d.isWindHold);
+  const anyWindHoldToday = todayAll.some((d) => d.isWindHold);
+  const bestHistory = bestToday ? computeSnowHistory(store[bestToday.resortId]) : { past24h: 0, past48h: 0 };
   const pill = document.getElementById("overall-status");
 
-  if (anyGo) {
-    pill.className = "status-pill status-go";
-    pill.textContent = "SNOW ALERT: GO";
-  } else if (anyWatch) {
-    pill.className = "status-pill status-watch";
-    pill.textContent = "STATUS: WATCH";
-  } else {
-    pill.className = "status-pill status-hold";
-    pill.textContent = "STATUS: HOLD";
+  todayBestResortId = bestToday ? bestToday.resortId : "pick";
+
+  if (allWindHoldToday) {
+    pill.className = "status-pill status-hold status-pill-btn";
+    pill.textContent = "WIND HOLD (8A–4P)";
+  } else if (bestToday && (bestToday.signalType === "go" || bestHistory.past24h >= 2.0)) {
+    pill.className = "status-pill status-go status-pill-btn";
+    pill.textContent = `POWDER TODAY: ${bestToday.resortName.toUpperCase()}`;
+  } else if (bestToday && bestToday.signalType === "rain") {
+    pill.className = "status-pill status-watch status-pill-btn";
+    pill.textContent = `MIXED TODAY • ${bestToday.resortName.toUpperCase()}`;
+  } else if (bestToday && anyWindHoldToday) {
+    pill.className = "status-pill status-watch status-pill-btn";
+    pill.textContent = `BEST SHELTER: ${bestToday.resortName.toUpperCase()}`;
+  } else if (bestToday) {
+    pill.className = "status-pill status-good status-pill-btn";
+    pill.textContent = `BEST TODAY: ${bestToday.resortName.toUpperCase()} (${bestToday.score})`;
   }
 
   if (activeView === "pick") {
@@ -2639,13 +2767,9 @@ function renderCurrentView() {
 function renderSingleResortView(dataPack) {
   const resort = dataPack.resort;
   const days = computeResort5Day(dataPack);
+  const today = days[0];
+  const snowHist = computeSnowHistory(dataPack);
 
-  const maxTempTh = parseFloat(document.getElementById("th-temp").value) || 28;
-  const maxSnowLineTh = parseFloat(document.getElementById("th-snowline").value) || 2200;
-  const maxGustTh = parseFloat(document.getElementById("th-gust").value) || 40;
-
-  document.getElementById("resort-coords-badge").textContent =
-    `${resort.shortName.toUpperCase()} // ${resort.summitCoords.lat.toFixed(4)}°N, ${Math.abs(resort.summitCoords.lon).toFixed(4)}°W`;
   document.getElementById("matrix-title").textContent = `${resort.name} — 5-Day Elevation & Snow-Line Matrix`;
   document.getElementById("th-base-col").textContent = `Base (${resort.elevations[2].feet.toLocaleString()}')`;
   document.getElementById("th-mid-col").textContent = `Mid (${resort.elevations[1].feet.toLocaleString()}')`;
@@ -2665,7 +2789,7 @@ function renderSingleResortView(dataPack) {
     const gusts = Math.round(cur.wind_gusts_10m);
     const dirCompass = degToCompass(cur.wind_direction_10m);
     const rh = Math.round(cur.relative_humidity_2m);
-    const next24Snow = (src.hourly.snowfall || []).slice(0, 24).reduce((a, b) => a + (b || 0), 0);
+    const next24Snow = computeNext24hSnow(src, pack.gfs);
 
     return `
       <div class="card" style="--card-accent:${el.accent}">
@@ -2684,7 +2808,7 @@ function renderSingleResortView(dataPack) {
             <div class="metric-val">${dirCompass} ${wind} / ${gusts} mph</div>
           </div>
           <div>
-            <div class="metric-label">24h Snow</div>
+            <div class="metric-label">Next 24h Snow</div>
             <div class="metric-val">${next24Snow.toFixed(1)}"</div>
           </div>
           <div>
@@ -2699,22 +2823,63 @@ function renderSingleResortView(dataPack) {
       </div>`;
   }).join("");
 
-  const goDay = days.find((d) => d.signalType === "go");
-  const watchDay = days.find((d) => d.signalType === "watch" || d.signalType === "wind");
+  // Mountain Current Status + Today's Forecast + Past 24h & 48h Snow Banner
   const curSum = (dataPack.elevData.summit.rrfs || dataPack.elevData.summit.gfs).current;
+  const curWx = classifyWeatherState(curSum);
+  const sumTempNow = Math.round(curSum.temperature_2m);
+  const sumWindDir = degToCompass(curSum.wind_direction_10m);
+
+  const bannerEl = document.getElementById("mountain-status-banner");
+  const liveBadge = document.getElementById("mountain-live-badge");
   const headline = document.getElementById("alert-headline");
   const detail = document.getElementById("alert-detail");
+  const p24El = document.getElementById("past-24h-snow");
+  const p48El = document.getElementById("past-48h-snow");
 
-  if (goDay) {
-    headline.textContent = `${resort.name}: Fresh Snow Window on ${goDay.dayLabel} (${goDay.sSnow.toFixed(1)}" Summit)`;
-    detail.textContent = `Meets triggers (Summit ≤ ${maxTempTh}°F, Snow Line ≤ ${maxSnowLineTh.toLocaleString()} ft, Gusts ≤ ${maxGustTh} mph).`;
-  } else if (watchDay) {
-    headline.textContent = `${resort.name}: ${watchDay.signalText} on ${watchDay.dayLabel}`;
-    detail.textContent = `Summit currently ${Math.round(curSum.temperature_2m)}°F with ${Math.round(curSum.wind_gusts_10m)} mph gusts.`;
-  } else {
-    headline.textContent = `${resort.name}: No Major Powder Alerts in 5-Day Window`;
-    detail.textContent = `Summit currently ${Math.round(curSum.temperature_2m)}°F. Watching overnight snowmaking windows.`;
+  let statusTag = "GOOD SKIING";
+  let statusClass = "tag-cold";
+  let borderCol = "var(--cyan)";
+
+  if (today && today.isWindHold) {
+    statusTag = "WIND HOLD (8A–4P)";
+    statusClass = "tag-wind";
+    borderCol = "var(--orange)";
+  } else if (curWx.precipType === "snow" || (today && today.signalType === "go") || snowHist.past24h >= 2.0) {
+    statusTag = curWx.precipType === "snow" ? curWx.label : "FRESH SNOW";
+    statusClass = "tag-snow";
+    borderCol = "var(--cyan)";
+  } else if (curWx.precipType === "rain" || curWx.precipType === "sleet" || (today && today.signalType === "rain")) {
+    statusTag = curWx.precipType !== "none" ? curWx.label : "WET / MIX";
+    statusClass = "tag-rain";
+    borderCol = "var(--red)";
+  } else if (curWx.sky === "clear" || curWx.sky === "mostly_clear") {
+    statusTag = sumTempNow <= 32 ? "BLUEBIRD & COLD" : "SUNNY / SPRING";
+    statusClass = "tag-gold";
+    borderCol = "var(--gold)";
+  } else if (sumTempNow > 34) {
+    statusTag = "MILD / SOFT";
+    statusClass = "tag-wind";
+    borderCol = "var(--gold)";
   }
+
+  if (bannerEl) bannerEl.style.borderLeftColor = borderCol;
+  if (liveBadge) {
+    liveBadge.className = `tag ${statusClass}`;
+    liveBadge.textContent = statusTag;
+  }
+
+  headline.textContent = `${resort.name} — Now ${sumTempNow}°F Summit (${curWx.label})`;
+
+  if (today) {
+    const snowCall = today.sSnow >= 0.1 ? `${today.sSnow.toFixed(1)}" today` : "Dry today";
+    detail.textContent =
+      `Today: Summit ${today.sMin}°–${today.sMax}°F (Base ${today.bMin}°–${today.bMax}°F) • ${snowCall} • 8a–4p Wind: ${sumWindDir} ${today.sWind} mph (G ${today.sGust})`;
+  } else {
+    detail.textContent = `Summit currently ${sumTempNow}°F with ${sumWindDir} ${Math.round(curSum.wind_speed_10m)} mph winds.`;
+  }
+
+  if (p24El) p24El.textContent = snowHist.hasHistory ? `${snowHist.past24h.toFixed(1)}"` : "—";
+  if (p48El) p48El.textContent = snowHist.hasHistory ? `${snowHist.past48h.toFixed(1)}"` : "—";
 
   document.getElementById("forecast-tbody").innerHTML = days.map((d) => {
     const badgeStyle = d.sourceModel === "RRFS" ? `color:var(--cyan); border-color:var(--cyan);` : ``;
@@ -2731,7 +2896,7 @@ function renderSingleResortView(dataPack) {
         <td class="m-ord-1" data-label="Summit (${resort.elevations[0].feet.toLocaleString()}')"><strong style="color:var(--cyan)">${d.sMin}° / ${d.sMax}°F</strong></td>
         <td class="m-ord-5" data-label="Est. Snow Line">~${d.snowLineFt.toLocaleString()} ft</td>
         <td class="m-ord-4" data-label="Snow (Sum/Base)"><strong>${d.sSnow.toFixed(1)}"</strong> / ${d.bSnow.toFixed(1)}"</td>
-        <td class="m-ord-6" data-label="Summit Wind">${d.sWind} mph <span style="color:var(--muted)">(G ${d.sGust})</span></td>
+        <td class="m-ord-6" data-label="Ski-Day Wind (8a–4p)">${d.sWind} mph <span style="color:var(--muted)">(G ${d.sGust})</span></td>
         <td class="cell-desktop-signal"><span class="tag ${tagClass}">${d.signalText}</span></td>
       </tr>`;
   }).join("");
