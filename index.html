@@ -89,40 +89,92 @@
     <!-- VIEW 1: SINGLE RESORT TELEMETRY VIEW                      -->
     <!-- ========================================================= -->
     <div id="resort-view">
-      <div class="alert-banner mountain-status-banner" id="mountain-status-banner">
-        <div class="mountain-status-main">
-          <div class="mountain-status-top">
-            <span class="tag tag-cold" id="mountain-live-badge">SYNCING</span>
-            <strong id="alert-headline">Loading Current Mountain Conditions...</strong>
+      <!-- Overhauled Current Conditions Hero & Ski-Day (8 AM - 4 PM) Hourly Forecast Card -->
+      <section class="hero-weather-card" id="mountain-status-banner">
+        <div class="hero-top-grid">
+          <div class="hero-primary-col">
+            <div class="hero-kicker-row">
+              <span class="tag tag-cold" id="mountain-live-badge">SYNCING</span>
+              <span class="hero-resort-name" id="hero-resort-name">CANNON MOUNTAIN</span>
+              <span class="hero-cond-label" id="hero-cond-label">Loading live alpine telemetry...</span>
+            </div>
+            <div class="hero-temp-stage">
+              <div class="hero-wx-icon-box" id="hero-wx-icon" aria-hidden="true"></div>
+              <div class="hero-temp-pair">
+                <div class="hero-temp-block">
+                  <span class="hero-band-tag" id="hero-sum-label">SUMMIT 4,080'</span>
+                  <span class="hero-big-temp" id="hero-sum-temp">—°</span>
+                  <span class="hero-sub-meta" id="hero-sum-feels">Feels —°</span>
+                </div>
+                <div class="hero-temp-divider" aria-hidden="true"></div>
+                <div class="hero-temp-block">
+                  <span class="hero-band-tag base-tag" id="hero-base-label">BASE 1,900'</span>
+                  <span class="hero-big-temp base-temp" id="hero-base-temp">—°</span>
+                  <span class="hero-sub-meta" id="hero-base-feels">Feels —°</span>
+                </div>
+              </div>
+            </div>
+            <div class="hero-details-strip" id="hero-details-strip">
+              <span class="hero-detail-item" id="hero-wind-detail">Wind: —</span>
+              <span class="hero-detail-sep">&bull;</span>
+              <span class="hero-detail-item" id="hero-mid-detail">Mid: —</span>
+              <span class="hero-detail-sep">&bull;</span>
+              <span class="hero-detail-item" id="hero-snowline-detail">Snow Line: —</span>
+            </div>
           </div>
-          <div class="subtitle mountain-today-line" id="alert-detail">Fetching today's ski-day forecast (8am–4pm) and 48-hour snowfall totals.</div>
+
+          <div class="hero-snow-col">
+            <div class="snow-history-boxes" id="snow-history-boxes">
+              <div class="snow-stat-pill">
+                <span class="snow-stat-label">PAST 24H</span>
+                <span class="snow-stat-val" id="past-24h-snow">—</span>
+              </div>
+              <div class="snow-stat-pill">
+                <span class="snow-stat-label">PAST 48H</span>
+                <span class="snow-stat-val" id="past-48h-snow">—</span>
+              </div>
+              <div class="snow-stat-pill today-pill">
+                <span class="snow-stat-label">TODAY FCST</span>
+                <span class="snow-stat-val" id="today-fcst-snow">—</span>
+              </div>
+            </div>
+            <div class="subtitle hero-today-summary" id="alert-detail">Fetching today's ski-day forecast (8am–4pm)...</div>
+          </div>
         </div>
-        <div class="snow-history-boxes" id="snow-history-boxes">
-          <div class="snow-stat-pill">
-            <span class="snow-stat-label">PAST 24H</span>
-            <span class="snow-stat-val" id="past-24h-snow">—</span>
+
+        <!-- Apple Weather / OpenSnow style Ski-Day Hourly Forecast Strip (8 AM - 4 PM) -->
+        <div class="ski-hourly-section">
+          <div class="ski-hourly-header">
+            <div class="ski-hourly-title-wrap">
+              <span class="ski-hourly-title" id="ski-hourly-title">SKI-DAY HOURLY FORECAST (8 AM – 4 PM)</span>
+              <span class="ski-hourly-key" aria-label="Color key">
+                <span class="key-chip key-summit"><span class="legend-swatch" style="background:var(--cyan);"></span>Summit</span>
+                <span class="key-chip key-base"><span class="legend-swatch" style="background:#ff9436;"></span>Base</span>
+              </span>
+            </div>
+            <div class="ski-hourly-toggles">
+              <div class="ski-day-switch" role="group" aria-label="Focus Summit or Base in hourly forecast">
+                <button class="topo-mini-btn active focus-summit-btn" id="hourly-focus-summit" onclick="setSkiHourlyFocus('summit')">Summit</button>
+                <button class="topo-mini-btn focus-base-btn" id="hourly-focus-base" onclick="setSkiHourlyFocus('base')">Base</button>
+              </div>
+              <div class="ski-day-switch" role="group" aria-label="Choose Today or Tomorrow ski-day hourly forecast">
+                <button class="topo-mini-btn active" id="hourly-day-0" onclick="setSkiHourlyDay(0)">Today</button>
+                <button class="topo-mini-btn" id="hourly-day-1" onclick="setSkiHourlyDay(1)">Tomorrow</button>
+              </div>
+            </div>
           </div>
-          <div class="snow-stat-pill">
-            <span class="snow-stat-label">PAST 48H</span>
-            <span class="snow-stat-val" id="past-48h-snow">—</span>
+          <div class="ski-hourly-strip" id="ski-hourly-strip">
+            <div class="subtitle" style="padding:8px 0;">Loading 8 AM – 4 PM hourly forecast...</div>
           </div>
         </div>
-      </div>
+      </section>
 
       <!-- Interactive 3D Copernicus DEM Terrain & Immersive Live Weather Stage -->
       <div class="mountain-stage">
         <div class="stage-topbar">
           <div class="stage-title">
-            <span>&#9650; 3D DEM Terrain &amp; Live Weather Atmosphere</span>
+            <span>&#9650; 3D DEM Terrain &amp; Live Weather</span>
             <span class="model-chip" id="stage-aspect-badge">COPERNICUS 90M DEM // LIVE 3D WIND &amp; SKY</span>
-          </div>
-          <div class="wind-legend">
-            <span>WIND INTENSITY:</span>
-            <span class="legend-item"><span class="legend-swatch" style="background:#00f5a0;"></span>Calm (&lt;12)</span>
-            <span class="legend-item"><span class="legend-swatch" style="background:#00e5ff;"></span>Mod (12–22)</span>
-            <span class="legend-item"><span class="legend-swatch" style="background:#ffd166;"></span>Breezy (23–34)</span>
-            <span class="legend-item"><span class="legend-swatch" style="background:#ff7b00;"></span>Strong (35–44)</span>
-            <span class="legend-item"><span class="legend-swatch" style="background:#ff2a85;"></span>Hold (45+ mph)</span>
           </div>
         </div>
         <div class="camera-bar">
@@ -172,10 +224,30 @@
           <!-- Summit/Base HUD cards & Wind Compass -->
           <div class="hud-3d-overlay" id="hud-3d-overlay"></div>
         </div>
+        <!-- Understated Wind Intensity & Map Legend tucked quietly below the 3D map -->
+        <div class="stage-footer-legend">
+          <div class="wind-legend">
+            <span>WIND:</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#00f5a0;"></span>Calm (&lt;12)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#00e5ff;"></span>Mod (12–22)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#ffd166;"></span>Breezy (23–34)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#ff7b00;"></span>Strong (35–44)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#ff2a85;"></span>Hold (45+)</span>
+          </div>
+          <span class="legend-north-note"><strong style="color:#00e5ff;">CYAN ARROW</strong> = NORTH (-Z)</span>
+        </div>
       </div>
 
-      <!-- 3 Elevation Cards -->
-      <div class="grid-3" id="elevation-cards"></div>
+      <!-- Collapsible Drawer: Full Elevation Band Detail Cards (Summit / Mid / Base) -->
+      <details class="drawer" id="elev-details-drawer">
+        <summary>
+          <span class="drawer-title"><span class="dot" style="background:var(--cyan)"></span> Elevation Band Details (Summit / Mid / Base)</span>
+          <span class="drawer-meta"><span id="elev-drawer-meta">FEELS LIKE • HUMIDITY • SNOWMAKING • SURFACE</span> <span class="chevron">&#9654;</span></span>
+        </summary>
+        <div class="drawer-body">
+          <div class="grid-3" id="elevation-cards" style="margin-bottom:0;"></div>
+        </div>
+      </details>
 
       <!-- Drawer 1: 5-Day Elevation Matrix -->
       <details class="drawer" open>
@@ -217,6 +289,7 @@
               <select id="chart-metric-select" class="chart-metric-select" aria-label="Select 48-hour chart metric" onchange="setChartMetric(this.value)">
                 <option value="temp">Temperature Profile (Summit / Mid / Base)</option>
                 <option value="snow">Snowfall Rate &amp; 48h Accumulation</option>
+                <option value="precip">Precipitation Type (Snow / Freezing Rain / Rain)</option>
                 <option value="wind">Summit Wind &amp; Gusts (Lift-Hold Watch)</option>
                 <option value="snowline">Snow Line vs. Mountain Elevation</option>
                 <option value="windchill">Wind Chill ("Feels Like")</option>

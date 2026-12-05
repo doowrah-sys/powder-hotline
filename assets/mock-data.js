@@ -45,10 +45,23 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
       else if (relH < 0) sn = (relH >= -14) ? snowPerHr * 0.65 : snowPerHr * 0.15; // Past 24h fresh storm
       else if (relH < 18) sn = snowPerHr * (0.65 + 0.55 * Math.sin((relH / 18) * Math.PI));
       else if (relH >= 34 && relH < 46) sn = snowPerHr * 0.5;
-      const rn = (t > 33 && relH >= 22 && relH < 26) ? 0.04 : 0;
+      // Include realistic snow, brief freezing-rain/mix nose, and light rain window so Precip Type chart tests all phases
+      const isFreezingMix = relH >= 25 && relH < 28;
+      const isWarmNose = relH >= 28 && relH < 32;
+      let rn = 0;
+      if (isFreezingMix) {
+        rn = 0.05;
+        sn = Math.max(0, sn * 0.2);
+      } else if (isWarmNose) {
+        rn = 0.09;
+        sn = 0;
+      }
       const pr = Math.round((sn * 0.1 + rn) * 100) / 100;
-      const cc = sn > 0 ? Math.min(100, Math.round(82 + Math.sin(h * 0.3) * 16))
-        : (relH >= 20 && relH < 32 ? Math.max(8, Math.round(18 + Math.sin(h * 0.45) * 14)) : Math.round(52 + Math.sin(h * 0.35) * 28));
+      const cc = (sn > 0 || rn > 0) ? Math.min(100, Math.round(84 + Math.sin(h * 0.3) * 14))
+        : (relH >= 19 && relH < 25 ? Math.max(8, Math.round(16 + Math.sin(h * 0.45) * 10)) : Math.round(52 + Math.sin(h * 0.35) * 28));
+      let wCode = sn > 0.18 ? 75 : sn > 0 ? 73 : cc < 25 ? 0 : 2;
+      if (isFreezingMix) wCode = 66;
+      else if (isWarmNose) wCode = t <= 32 ? 67 : 61;
       const rh = Math.max(42, Math.min(98, Math.round(baseRh - (100 - cc) * 0.28)));
       const dew = Math.round((t - ((100 - rh) / 5) * 1.8) * 10) / 10;
       const visibilityM = sn > 0.2 ? 1200 : sn > 0 ? 3600 : cc < 30 ? 24000 : 14000;
@@ -61,7 +74,7 @@ window.buildMockTelemetryPacks = function buildMockTelemetryPacks(resorts) {
       precips.push(pr);
       clouds.push(cc);
       vis.push(visibilityM);
-      codes.push(sn > 0.18 ? 75 : sn > 0 ? 73 : cc < 25 ? 0 : 2);
+      codes.push(wCode);
       fls.push(Math.round(flBaseM + diurnal * 45));
       winds.push(Math.max(4, Math.round(windBase + Math.sin(h * 0.35) * 6)));
       gusts.push(Math.max(8, Math.round(gustBase + Math.sin(h * 0.35) * 9)));

@@ -305,7 +305,425 @@ button.secondary-btn:hover {
   border: 1.5px solid var(--red);
 }
 
-/* Mountain Current Status & Past 24h / 48h Snow Banner */
+/* ========================================================= */
+/* OVERHAULED HERO CURRENT CONDITIONS & 8A-4P HOURLY CARD    */
+/* ========================================================= */
+.hero-weather-card {
+  background: linear-gradient(145deg, #131e36 0%, #0f172a 60%, #111c33 100%);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--cyan);
+  border-radius: 12px;
+  padding: 16px 18px 14px;
+  margin-bottom: 18px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.30);
+}
+
+.hero-top-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px 20px;
+}
+
+.hero-primary-col {
+  flex: 1 1 460px;
+  min-width: 0;
+}
+
+.hero-kicker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+
+.hero-resort-name {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 1.06rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.hero-cond-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.hero-temp-stage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.hero-wx-icon-box {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 45%, rgba(0, 229, 255, 0.14), rgba(9, 15, 28, 0.85));
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.hero-temp-pair {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.hero-temp-block {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+.hero-band-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--cyan);
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.hero-band-tag.base-tag {
+  color: var(--orange);
+}
+
+.hero-big-temp {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: clamp(2.35rem, 4.2vw, 3.05rem);
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 0.96;
+}
+
+.hero-big-temp.base-temp {
+  color: #f8fafc;
+}
+
+.hero-sub-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.hero-temp-divider {
+  width: 1px;
+  height: 52px;
+  background: linear-gradient(180deg, transparent, var(--border), transparent);
+}
+
+.hero-details-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  color: #cbd5e1;
+}
+
+.hero-detail-sep {
+  display: none;
+}
+
+.hero-detail-item {
+  white-space: nowrap;
+}
+
+.hero-snow-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex: 0 1 320px;
+}
+
+.hero-today-summary {
+  text-align: right;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.snow-history-boxes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.snow-stat-pill {
+  background: rgba(12, 18, 32, 0.82);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 11px;
+  min-width: 84px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.snow-stat-pill.today-pill {
+  border-color: rgba(0, 229, 255, 0.35);
+}
+
+.snow-stat-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.snow-stat-val {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--cyan);
+  line-height: 1.15;
+}
+
+.snow-stat-pill.today-pill .snow-stat-val {
+  color: var(--gold);
+}
+
+/* Ski-Day 8 AM - 4 PM Hourly Forecast Strip (Apple Weather / OpenSnow Inspired) */
+.ski-hourly-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(39, 55, 89, 0.85);
+}
+
+.ski-hourly-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.ski-hourly-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.ski-hourly-title {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.ski-hourly-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.key-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.key-chip.key-summit { color: var(--cyan); }
+.key-chip.key-base { color: #ff9436; }
+
+.ski-hourly-toggles {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ski-day-switch {
+  display: inline-flex;
+  background: rgba(9, 15, 28, 0.8);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.focus-summit-btn.active {
+  background: rgba(0, 229, 255, 0.18);
+  color: var(--cyan);
+}
+
+.focus-base-btn.active {
+  background: rgba(255, 148, 54, 0.20);
+  color: #ffb36b;
+}
+
+.ski-hourly-strip {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ski-hour-col {
+  background: rgba(9, 15, 28, 0.62);
+  border: 1px solid rgba(39, 55, 89, 0.72);
+  border-radius: 9px;
+  padding: 8px 6px 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ski-hour-col.is-now {
+  background: linear-gradient(180deg, rgba(0, 229, 255, 0.14), rgba(9, 15, 28, 0.82));
+  border-color: var(--cyan);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.15);
+}
+
+.ski-hour-col.is-now.is-base-focus {
+  background: linear-gradient(180deg, rgba(255, 148, 54, 0.16), rgba(9, 15, 28, 0.82));
+  border-color: #ff9436;
+  box-shadow: 0 0 12px rgba(255, 148, 54, 0.16);
+}
+
+.ski-hour-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.ski-hour-col.is-now .ski-hour-time {
+  color: var(--cyan);
+}
+.ski-hour-col.is-now.is-base-focus .ski-hour-time {
+  color: #ffb36b;
+}
+
+.ski-hour-icon {
+  width: 30px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ski-hour-temps {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+}
+
+.ski-hour-primary {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 1.06rem;
+  font-weight: 700;
+  color: var(--cyan);
+}
+
+.ski-hour-primary.is-base {
+  color: #ff9436;
+}
+
+.ski-hour-secondary {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  color: #ff9436;
+  opacity: 0.9;
+  white-space: nowrap;
+}
+
+.ski-hour-secondary.is-summit {
+  color: var(--cyan);
+}
+
+.ski-hour-precip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+  font-weight: 700;
+  min-height: 14px;
+  color: #64748b;
+}
+
+.ski-hour-precip.is-snow { color: var(--cyan); }
+.ski-hour-precip.is-mix { color: var(--orange); }
+.ski-hour-precip.is-rain { color: var(--red); }
+
+.ski-hour-wind {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.64rem;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.ski-hour-wind.wind-breezy { color: var(--gold); }
+.ski-hour-wind.wind-strong { color: var(--orange); font-weight: 700; }
+.ski-hour-wind.wind-hold { color: var(--red); font-weight: 700; }
+
+.wind-dir-arrow {
+  display: inline-block;
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+/* Understated Wind Legend Footer Below 3D Map */
+.stage-footer-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 7px 14px;
+  background: rgba(9, 15, 28, 0.90);
+  border-top: 1px solid var(--border);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.66rem;
+  color: #64748b;
+}
+
+.stage-footer-legend .wind-legend {
+  font-size: 0.66rem;
+  gap: 10px;
+  color: #64748b;
+}
+
+.stage-footer-legend .legend-swatch {
+  width: 8px;
+  height: 8px;
+}
+
+.legend-north-note {
+  color: #64748b;
+  white-space: nowrap;
+}
+
 .alert-banner {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -327,70 +745,18 @@ button.secondary-btn:hover {
   color: #fff;
 }
 
-.mountain-status-main {
-  flex: 1 1 340px;
-  min-width: 0;
-}
-
-.mountain-status-top {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 3px;
-}
-
-.mountain-today-line {
-  line-height: 1.45;
-  color: #cbd5e1;
-}
-
-.snow-history-boxes {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.snow-stat-pill {
-  background: rgba(12, 18, 32, 0.78);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 6px 11px;
-  min-width: 92px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-
-.snow-stat-label {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.64rem;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-  text-transform: uppercase;
-}
-
-.snow-stat-val {
-  font-family: 'Chakra Petch', sans-serif;
-  font-size: 1.18rem;
-  font-weight: 700;
-  color: var(--cyan);
-  line-height: 1.15;
-}
-
 .resort-report-links {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 6px 10px;
 }
 
 .resort-ext-link {
   color: var(--gold);
   text-decoration: none;
   border-bottom: 1px dotted rgba(255, 209, 102, 0.55);
+  white-space: nowrap;
   transition: color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -578,10 +944,14 @@ button.secondary-btn:hover {
 .mobile-select {
   appearance: none;
   -webkit-appearance: none;
-  flex: 1;
+  -moz-appearance: none;
+  flex: 1 1 0;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: 9px 36px 9px 12px;
+  min-height: 42px;
+  padding: 9px 34px 9px 12px;
+  line-height: 1.2;
   border-radius: 8px;
   border: 1.5px solid var(--cyan);
   background-color: var(--bg);
@@ -590,12 +960,20 @@ button.secondary-btn:hover {
   background-position: right 11px center;
   color: #ffffff;
   font-family: 'Chakra Petch', sans-serif;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   box-shadow: 0 0 12px rgba(0, 229, 255, 0.14);
+}
+
+.mobile-select::picker-icon,
+.chart-metric-select::picker-icon {
+  display: none;
 }
 
 .mobile-select:focus {
@@ -610,9 +988,9 @@ button.secondary-btn:hover {
 }
 
 .mobile-select-compact {
-  min-height: 38px;
-  padding: 6px 32px 6px 10px;
-  font-size: 0.8rem;
+  min-height: 36px;
+  padding: 7px 28px 7px 9px;
+  font-size: 0.74rem;
   border-color: var(--border);
   box-shadow: none;
 }
@@ -1355,6 +1733,8 @@ tr:hover td { background: rgba(0, 229, 255, 0.03); }
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
   flex: 1 1 280px;
   max-width: 440px;
 }
@@ -1362,10 +1742,14 @@ tr:hover td { background: rgba(0, 229, 255, 0.03); }
 .chart-metric-select {
   appearance: none;
   -webkit-appearance: none;
-  flex: 1;
+  -moz-appearance: none;
+  flex: 1 1 0;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   min-height: 38px;
-  padding: 7px 34px 7px 11px;
+  padding: 8px 32px 8px 11px;
+  line-height: 1.2;
   border-radius: 7px;
   border: 1.5px solid var(--magenta);
   background-color: var(--bg);
@@ -1374,9 +1758,12 @@ tr:hover td { background: rgba(0, 229, 255, 0.03); }
   background-position: right 10px center;
   color: #ffffff;
   font-family: 'Chakra Petch', sans-serif;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 700;
   letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -1581,8 +1968,30 @@ footer {
   .retro-badge { width: 42px; height: 42px; }
   .retro-badge svg { width: 26px; height: 26px; }
   .controls { width: 100%; justify-content: space-between; }
-  .snow-history-boxes { width: 100%; display: grid; grid-template-columns: repeat(2, 1fr); }
-  .snow-stat-pill { min-width: 0; }
+  .hero-weather-card { padding: 13px 13px 12px; }
+  .hero-wx-icon-box { width: 54px; height: 54px; }
+  .hero-temp-stage { gap: 12px; }
+  .hero-temp-pair { gap: 12px; }
+  .hero-big-temp { font-size: 2.15rem; }
+  .hero-snow-col { width: 100%; align-items: stretch; flex: 1 1 100%; }
+  .hero-today-summary { text-align: left; }
+  .stage-footer-legend { padding: 9px 12px 11px; }
+  .snow-history-boxes { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .snow-stat-pill { min-width: 0; padding: 6px 6px; }
+  .ski-hourly-strip {
+    display: flex;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    gap: 7px;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .ski-hourly-strip::-webkit-scrollbar { display: none; }
+  .ski-hour-col {
+    flex: 0 0 68px;
+    scroll-snap-align: start;
+  }
   .nav-bar { padding: 10px; gap: 10px; }
   .resort-tabs { display: none; }
   .mobile-select-wrap.mobile-view-nav { display: flex; }
@@ -1592,19 +2001,21 @@ footer {
   .mobile-cam-controls {
     display: flex;
     width: 100%;
+    min-width: 0;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
   }
-  .mobile-cam-select-wrap { flex: 1; }
+  .mobile-cam-select-wrap { flex: 1 1 0; min-width: 0; }
   .cam-meta-row { width: 100%; }
   .desktop-only-btn { display: none; }
   .mobile-touch-btn {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    min-height: 38px;
-    padding: 6px 10px;
-    font-size: 0.72rem;
+    height: 38px;
+    padding: 0 8px;
+    font-size: 0.68rem;
+    white-space: nowrap;
   }
   #dem-source-status { font-size: 0.68rem; }
 

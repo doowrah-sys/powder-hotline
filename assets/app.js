@@ -109,6 +109,8 @@ let activeCamPreset = "base";
 let activeTopoLayer = "opentopomap";
 let showLiftNames = true;
 let activeChartMetric = "temp";
+let skiHourlyDayOffset = new Date().getHours() >= 16 ? 1 : 0; // Auto-show Tomorrow 8a-4p after 4pm when lifts close
+let skiHourlyFocus = "summit"; // "summit" or "base"
 let chartHoverIndex = null;
 let chartMetaCache = null;
 let mockMode = false;
@@ -152,11 +154,14 @@ function loadPreferences() {
     if (["cannon", "waterville", "bretton", "pick"].includes(prefs.activeView)) {
       activeView = prefs.activeView;
     }
-    if (["temp", "snow", "wind", "snowline", "windchill", "wetbulb", "sky"].includes(prefs.chartMetric)) {
+    if (["temp", "snow", "precip", "wind", "snowline", "windchill", "wetbulb", "sky"].includes(prefs.chartMetric)) {
       activeChartMetric = prefs.chartMetric;
     }
     if (typeof prefs.showLiftNames === "boolean") {
       showLiftNames = prefs.showLiftNames;
+    }
+    if (prefs.skiHourlyFocus === "summit" || prefs.skiHourlyFocus === "base") {
+      skiHourlyFocus = prefs.skiHourlyFocus;
     }
   }
   const th = safeGetLocal(STORAGE_KEYS.THRESHOLDS) || DEFAULT_THRESHOLDS;
@@ -182,7 +187,8 @@ function savePreferences() {
     topoLayer: activeTopoLayer,
     activeView: activeView === "sources" ? "cannon" : activeView,
     chartMetric: activeChartMetric,
-    showLiftNames
+    showLiftNames,
+    skiHourlyFocus
   });
 }
 
@@ -761,15 +767,16 @@ async function loadAllData({ forceLive = false } = {}) {
     // Graceful fallback: show last valid cache rather than an empty error screen!
     if (cachedPacks) {
       applyPacksAndRender(cachedPacks, cached.savedAt, "STALE CACHE", "is-stale");
-      document.getElementById("alert-headline").textContent =
-        "Showing Cached Forecast (" + err.message + ")";
-      document.getElementById("alert-detail").textContent =
-        "Live weather server is temporarily rate-limiting or busy. Cached mountain telemetry remains active below.";
+      const condEl = document.getElementById("hero-cond-label");
+      const detEl = document.getElementById("alert-detail");
+      if (condEl) condEl.textContent = "Showing Cached Forecast (" + err.message + ")";
+      if (detEl) detEl.textContent = "Live weather server is temporarily busy. Cached mountain telemetry remains active.";
     } else {
       updateSyncBadge("ERROR", "is-stale");
-      document.getElementById("alert-headline").textContent = "Sync Error: " + err.message;
-      document.getElementById("alert-detail").textContent =
-        "Upstream weather server temporarily busy. Wait 60s to retry, or open Info & Test Tools to enable Mock Mode.";
+      const condEl = document.getElementById("hero-cond-label");
+      const detEl = document.getElementById("alert-detail");
+      if (condEl) condEl.textContent = "Sync Error: " + err.message;
+      if (detEl) detEl.textContent = "Upstream weather server temporarily busy. Wait 60s to retry, or open Info & Test Tools to enable Mock Mode.";
     }
     btn.disabled = false;
     btn.textContent = "Refresh All Peaks";
@@ -2074,9 +2081,9 @@ async function renderMountainProfileOverlay(dataPack) {
 
   const linksHtml = (resort.reportLinks || [{ label: "OFFICIAL TRAIL MAP", url: resort.trailMapUrl }])
     .map((lnk) => `<a href="${lnk.url}" target="_blank" rel="noopener" class="resort-ext-link">${lnk.label} &#8599;</a>`)
-    .join(' <span style="opacity:0.45;">&bull;</span> ');
+    .join(" ");
   document.getElementById("stage-aspect-badge").innerHTML =
-    `<span class="resort-report-links"><span>${resort.name.toUpperCase()}</span> <span style="opacity:0.45;">&bull;</span> ${linksHtml}</span>`;
+    `<span class="resort-report-links"><span style="color:#e2e8f0;">${resort.name.toUpperCase()}</span> ${linksHtml}</span>`;
 
   const sumToCompass = degToCompass(sumBlowToDeg);
   const baseToCompass = degToCompass(baseBlowToDeg);
@@ -2143,10 +2150,6 @@ async function renderMountainProfileOverlay(dataPack) {
         <div class="hud-3d-sky" style="background:${baseWx.color}22; color:${baseWx.color};">
           SKY / PRECIP: ${baseWx.label}
         </div>
-      </div>
-
-      <div class="compass-3d-badge">
-        <span><strong style="color:#00e5ff;">CYAN ARROW</strong> = NORTH (-Z)</span>
       </div>
     </div>
   `;
@@ -2764,6 +2767,173 @@ function renderCurrentView() {
   }
 }
 
+function setSkiHourlyDay(offset) {
+  skiHourlyDayOffset = offset === 1 ? 1 : 0;
+  const b0 = document.getElementById("hourly-day-0");
+  const b1 = document.getElementById("hourly-day-1");
+  if (b0) b0.classList.toggle("active", skiHourlyDayOffset === 0);
+  if (b1) b1.classList.toggle("active", skiHourlyDayOffset === 1);
+  if (activeView !== "pick" && activeView !== "sources" && store[activeView]) {
+    renderSkiDayHourlyStrip(store[activeView], skiHourlyDayOffset);
+  }
+}
+
+function setSkiHourlyFocus(focusBand) {
+  skiHourlyFocus = focusBand === "base" ? "base" : "summit";
+  savePreferences();
+  const bs = document.getElementById("hourly-focus-summit");
+  const bb = document.getElementById("hourly-focus-base");
+  if (bs) bs.classList.toggle("active", skiHourlyFocus === "summit");
+  if (bb) bb.classList.toggle("active", skiHourlyFocus === "base");
+  if (activeView !== "pick" && activeView !== "sources" && store[activeView]) {
+    renderSkiDayHourlyStrip(store[activeView], skiHourlyDayOffset);
+  }
+}
+
+// Classify hourly precipitation phase cleanly: "snow", "sleet" (freezing rain/mix), "rain", or "none"
+function classifyHourlyPrecipPhase(tempF, snowIn, rainIn, precipIn, weatherCode) {
+  const code = weatherCode != null ? Number(weatherCode) : null;
+  const sn = snowIn || 0;
+  const rn = rainIn || 0;
+  const pr = precipIn || 0;
+  const t = tempF != null ? Number(tempF) : 32;
+
+  if (code != null && [56, 57, 66, 67, 68, 69, 79, 83, 84].includes(code)) return "sleet";
+  if ((rn > 0 && sn > 0) || (rn > 0 && t <= 32)) return "sleet";
+  if (code != null && [51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99].includes(code)) {
+    return t <= 31 ? "sleet" : "rain";
+  }
+  if (rn > 0) return t <= 32 ? "sleet" : "rain";
+  if (sn > 0 || (code != null && [71, 73, 75, 77, 85, 86].includes(code))) return "snow";
+  if (pr > 0.005) return t <= 30 ? "snow" : t <= 32 ? "sleet" : "rain";
+  return "none";
+}
+
+function renderSkiDayHourlyStrip(dataPack, dayOffset) {
+  const stripEl = document.getElementById("ski-hourly-strip");
+  const titleEl = document.getElementById("ski-hourly-title");
+  if (!stripEl) return;
+
+  const b0 = document.getElementById("hourly-day-0");
+  const b1 = document.getElementById("hourly-day-1");
+  if (b0) b0.classList.toggle("active", dayOffset === 0);
+  if (b1) b1.classList.toggle("active", dayOffset === 1);
+
+  const isBaseFocus = skiHourlyFocus === "base";
+  const bs = document.getElementById("hourly-focus-summit");
+  const bb = document.getElementById("hourly-focus-base");
+  if (bs) bs.classList.toggle("active", !isBaseFocus);
+  if (bb) bb.classList.toggle("active", isBaseFocus);
+
+  const targetDate = new Date();
+  targetDate.setDate(targetDate.getDate() + dayOffset);
+  const dateStr = getLocalDateStr(targetDate);
+  const dayPretty = targetDate.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  if (titleEl) {
+    titleEl.textContent = `SKI-DAY HOURLY (8A–4P) • ${dayOffset === 0 ? "TODAY" : "TOMORROW"} (${dayPretty.toUpperCase()})`;
+  }
+
+  const sumPack = dataPack.elevData.summit;
+  const basePack = dataPack.elevData.base;
+  const sumH = (sumPack.rrfs && sumPack.rrfs.hourly && sumPack.rrfs.hourly.time.some((t) => t.startsWith(dateStr)))
+    ? sumPack.rrfs.hourly : sumPack.gfs.hourly;
+  const baseH = (basePack.rrfs && basePack.rrfs.hourly && basePack.rrfs.hourly.time.some((t) => t.startsWith(dateStr)))
+    ? basePack.rrfs.hourly : basePack.gfs.hourly;
+  const gfsSumH = sumPack.gfs.hourly;
+  const gfsBaseH = basePack.gfs.hourly;
+
+  const focusH = isBaseFocus ? baseH : sumH;
+  const focusGfsH = isBaseFocus ? gfsBaseH : gfsSumH;
+
+  const now = new Date();
+  const isToday = dayOffset === 0;
+  const curHr = now.getHours();
+
+  const colsHtml = [];
+  for (let hr = 8; hr <= 16; hr++) {
+    const hrKey = `${dateStr}T${String(hr).padStart(2, "0")}:`;
+    const sIdx = sumH.time ? sumH.time.findIndex((t) => t && t.startsWith(hrKey)) : -1;
+    const bIdx = baseH.time ? baseH.time.findIndex((t) => t && t.startsWith(hrKey)) : -1;
+    const fIdx = isBaseFocus ? bIdx : sIdx;
+    const gIdx = focusGfsH.time ? focusGfsH.time.findIndex((t) => t && t.startsWith(hrKey)) : -1;
+
+    if (fIdx < 0) continue;
+
+    const sTemp = sIdx >= 0 ? sumH.temperature_2m[sIdx] : null;
+    const bTemp = bIdx >= 0 ? baseH.temperature_2m[bIdx] : (sTemp != null ? sTemp + 8 : null);
+    const fTemp = isBaseFocus ? bTemp : sTemp;
+
+    const snow = (focusH.snowfall && focusH.snowfall[fIdx]) || 0;
+    const rain = (focusH.rain && focusH.rain[fIdx]) || (gIdx >= 0 && focusGfsH.rain ? focusGfsH.rain[gIdx] : 0) || 0;
+    const precip = (focusH.precipitation && focusH.precipitation[fIdx]) || (gIdx >= 0 && focusGfsH.precipitation ? focusGfsH.precipitation[gIdx] : 0) || 0;
+    const wCode = focusH.weather_code ? focusH.weather_code[fIdx] : null;
+    const clouds = (focusH.cloud_cover && focusH.cloud_cover[fIdx] != null) ? focusH.cloud_cover[fIdx] : (gIdx >= 0 && focusGfsH.cloud_cover ? focusGfsH.cloud_cover[gIdx] : null);
+    const wind = Math.round((focusH.wind_speed_10m && focusH.wind_speed_10m[fIdx]) || 0);
+    const gust = Math.round((focusH.wind_gusts_10m && focusH.wind_gusts_10m[fIdx]) || 0);
+    const dirFrom = (focusH.wind_direction_10m && focusH.wind_direction_10m[fIdx] != null) ? focusH.wind_direction_10m[fIdx] : 270;
+    const blowToDeg = Math.round((dirFrom + 180) % 360);
+
+    const hrWx = classifyWeatherState({
+      weather_code: wCode,
+      temperature_2m: fTemp,
+      precipitation: precip,
+      rain,
+      showers: 0,
+      snowfall: snow,
+      cloud_cover: clouds
+    });
+    const phase = classifyHourlyPrecipPhase(fTemp, snow, rain, precip, wCode);
+
+    let precipHtml = `<div class="ski-hour-precip">&mdash;</div>`;
+    if (phase === "snow") {
+      const txt = snow >= 0.05 ? `${snow.toFixed(1)}"` : "FLUR";
+      precipHtml = `<div class="ski-hour-precip is-snow">&#10052; ${txt}</div>`;
+    } else if (phase === "sleet") {
+      const txt = precip >= 0.02 ? `${precip.toFixed(2)}"` : "MIX";
+      precipHtml = `<div class="ski-hour-precip is-mix">ICE ${txt}</div>`;
+    } else if (phase === "rain") {
+      const txt = (rain || precip) >= 0.02 ? `${(rain || precip).toFixed(2)}"` : "RAIN";
+      precipHtml = `<div class="ski-hour-precip is-rain">&#128167; ${txt}</div>`;
+    }
+
+    let windClass = "";
+    if (wind >= 35 || gust >= 45) windClass = "wind-hold";
+    else if (wind >= 26 || gust >= 36) windClass = "wind-strong";
+    else if (wind >= 18 || gust >= 26) windClass = "wind-breezy";
+
+    const hrLabel = hr === 12 ? "12p" : hr < 12 ? `${hr}a` : `${hr - 12}p`;
+    const isNow = isToday && curHr === hr;
+    const primaryTempStr = isBaseFocus
+      ? (bTemp != null ? Math.round(bTemp) + "°" : "—")
+      : (sTemp != null ? Math.round(sTemp) + "°" : "—");
+    const secondaryTempStr = isBaseFocus
+      ? `Sum ${sTemp != null ? Math.round(sTemp) + "°" : "—"}`
+      : `Base ${bTemp != null ? Math.round(bTemp) + "°" : "—"}`;
+
+    colsHtml.push(`
+      <div class="ski-hour-col${isNow ? " is-now" : ""}${isBaseFocus ? " is-base-focus" : ""}" title="${hrLabel} (${isBaseFocus ? "Base" : "Summit"} focus): Summit ${Math.round(sTemp)}°F / Base ${Math.round(bTemp)}°F • ${hrWx.label} • Wind ${degToCompass(dirFrom)} ${wind} mph (G ${gust})">
+        <div class="ski-hour-time">${isNow ? "NOW" : hrLabel}</div>
+        <div class="ski-hour-icon">
+          <svg width="30" height="28" viewBox="-18 -18 36 36" style="overflow:visible;">${renderSkyIconSvg(hrWx, 0, 0, 0.84)}</svg>
+        </div>
+        <div class="ski-hour-temps">
+          <span class="ski-hour-primary${isBaseFocus ? " is-base" : ""}">${primaryTempStr}</span>
+          <span class="ski-hour-secondary${isBaseFocus ? " is-summit" : ""}">${secondaryTempStr}</span>
+        </div>
+        ${precipHtml}
+        <div class="ski-hour-wind ${windClass}">
+          <span class="wind-dir-arrow" style="transform:rotate(${blowToDeg}deg);">&#8593;</span>
+          <span>${wind}</span>
+        </div>
+      </div>
+    `);
+  }
+
+  stripEl.innerHTML = colsHtml.length
+    ? colsHtml.join("")
+    : `<div class="subtitle" style="padding:8px 0;">Hourly ski-day slots unavailable for this date.</div>`;
+}
+
 function renderSingleResortView(dataPack) {
   const resort = dataPack.resort;
   const days = computeResort5Day(dataPack);
@@ -2777,6 +2947,7 @@ function renderSingleResortView(dataPack) {
 
   renderMountainProfileOverlay(dataPack);
 
+  // Populate collapsible Elevation Band Details cards (Summit / Mid / Base)
   document.getElementById("elevation-cards").innerHTML = resort.elevations.map((el) => {
     const pack = dataPack.elevData[el.id];
     const src = pack.rrfs || pack.gfs;
@@ -2823,18 +2994,31 @@ function renderSingleResortView(dataPack) {
       </div>`;
   }).join("");
 
-  // Mountain Current Status + Today's Forecast + Past 24h & 48h Snow Banner
+  // Populate Overhauled Hero Current Conditions Card (Big Icon + Prominent Summit & Base + 8a-4p Hourly Strip)
   const curSum = (dataPack.elevData.summit.rrfs || dataPack.elevData.summit.gfs).current;
-  const curWx = classifyWeatherState(curSum);
+  const curMid = (dataPack.elevData.mid.rrfs || dataPack.elevData.mid.gfs).current;
+  const curBase = (dataPack.elevData.base.rrfs || dataPack.elevData.base.gfs).current;
+  const overrideWx = weatherFxOverride !== "auto" ? getPreviewWeatherState(weatherFxOverride) : null;
+  const curWx = overrideWx || classifyWeatherState(curSum);
+
   const sumTempNow = Math.round(curSum.temperature_2m);
-  const sumWindDir = degToCompass(curSum.wind_direction_10m);
+  const midTempNow = Math.round(curMid.temperature_2m);
+  const baseTempNow = Math.round(curBase.temperature_2m);
+  const sumFeelsNow = Math.round(windChill(curSum.temperature_2m, curSum.wind_speed_10m));
+  const baseFeelsNow = Math.round(windChill(curBase.temperature_2m, curBase.wind_speed_10m));
+  const sumWindNow = Math.round(curSum.wind_speed_10m);
+  const sumGustNow = Math.round(curSum.wind_gusts_10m);
+  const sumDirFrom = curSum.wind_direction_10m != null ? Math.round(curSum.wind_direction_10m) : 270;
+  const sumWindDir = degToCompass(sumDirFrom);
+  const sumBlowToDeg = (sumDirFrom + 180) % 360;
 
   const bannerEl = document.getElementById("mountain-status-banner");
   const liveBadge = document.getElementById("mountain-live-badge");
-  const headline = document.getElementById("alert-headline");
   const detail = document.getElementById("alert-detail");
   const p24El = document.getElementById("past-24h-snow");
   const p48El = document.getElementById("past-48h-snow");
+  const todaySnowEl = document.getElementById("today-fcst-snow");
+  const elevDrawerMeta = document.getElementById("elev-drawer-meta");
 
   let statusTag = "GOOD SKIING";
   let statusClass = "tag-cold";
@@ -2868,18 +3052,57 @@ function renderSingleResortView(dataPack) {
     liveBadge.textContent = statusTag;
   }
 
-  headline.textContent = `${resort.name} — Now ${sumTempNow}°F Summit (${curWx.label})`;
+  const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  setText("hero-resort-name", resort.name.toUpperCase());
+  const condLabelEl = document.getElementById("hero-cond-label");
+  if (condLabelEl) {
+    const isDup = statusTag.toUpperCase() === curWx.label.toUpperCase();
+    condLabelEl.textContent = isDup ? "" : curWx.label;
+    condLabelEl.classList.toggle("hidden", isDup);
+  }
+  setText("hero-sum-label", `SUMMIT ${resort.elevations[0].feet.toLocaleString()}'`);
+  setText("hero-base-label", `BASE ${resort.elevations[2].feet.toLocaleString()}'`);
+
+  const sumTempEl = document.getElementById("hero-sum-temp");
+  if (sumTempEl) {
+    sumTempEl.textContent = `${sumTempNow}°F`;
+    sumTempEl.style.color = "var(--cyan)";
+  }
+  const baseTempEl = document.getElementById("hero-base-temp");
+  if (baseTempEl) {
+    baseTempEl.textContent = `${baseTempNow}°F`;
+    baseTempEl.style.color = "#ff9436";
+  }
+
+  setText("hero-sum-feels", `Feels ${sumFeelsNow}°F`);
+  setText("hero-base-feels", `Feels ${baseFeelsNow}°F`);
+
+  const iconBox = document.getElementById("hero-wx-icon");
+  if (iconBox) {
+    iconBox.innerHTML = `<svg width="46" height="46" viewBox="-21 -21 42 42">${renderSkyIconSvg(curWx, 0, 0, 1.08)}</svg>`;
+  }
+
+  const windDetailEl = document.getElementById("hero-wind-detail");
+  if (windDetailEl) {
+    windDetailEl.innerHTML = `Wind: <strong>${sumWindDir} ${sumWindNow} mph</strong> (G ${sumGustNow}) <span class="wind-dir-arrow" style="color:var(--cyan); transform:rotate(${sumBlowToDeg}deg);">&#8593;</span>`;
+  }
+  setText("hero-mid-detail", `Mid (${resort.elevations[1].feet.toLocaleString()}'): ${midTempNow}°F`);
+  setText("hero-snowline-detail", today ? `Snow Line: ~${today.snowLineFt.toLocaleString()}'` : "Snow Line: —");
 
   if (today) {
-    const snowCall = today.sSnow >= 0.1 ? `${today.sSnow.toFixed(1)}" today` : "Dry today";
-    detail.textContent =
-      `Today: Summit ${today.sMin}°–${today.sMax}°F (Base ${today.bMin}°–${today.bMax}°F) • ${snowCall} • 8a–4p Wind: ${sumWindDir} ${today.sWind} mph (G ${today.sGust})`;
+    detail.textContent = `Today: Summit ${today.sMin}°–${today.sMax}°F • Base ${today.bMin}°–${today.bMax}°F • 8a–4p Wind: ${today.sWind} mph (G ${today.sGust})`;
   } else {
-    detail.textContent = `Summit currently ${sumTempNow}°F with ${sumWindDir} ${Math.round(curSum.wind_speed_10m)} mph winds.`;
+    detail.textContent = `Summit currently ${sumTempNow}°F with ${sumWindDir} ${sumWindNow} mph winds.`;
   }
 
   if (p24El) p24El.textContent = snowHist.hasHistory ? `${snowHist.past24h.toFixed(1)}"` : "—";
   if (p48El) p48El.textContent = snowHist.hasHistory ? `${snowHist.past48h.toFixed(1)}"` : "—";
+  if (todaySnowEl) todaySnowEl.textContent = today ? `${today.sSnow.toFixed(1)}"` : "—";
+  if (elevDrawerMeta) {
+    elevDrawerMeta.textContent = `SUM ${sumTempNow}° • MID ${midTempNow}° • BASE ${baseTempNow}° • SNOWMAKING & RH`;
+  }
+
+  renderSkiDayHourlyStrip(dataPack, skiHourlyDayOffset);
 
   document.getElementById("forecast-tbody").innerHTML = days.map((d) => {
     const badgeStyle = d.sourceModel === "RRFS" ? `color:var(--cyan); border-color:var(--cyan);` : ``;
@@ -2890,13 +3113,13 @@ function renderSingleResortView(dataPack) {
 
     return `
       <tr>
-        <td class="cell-day-header"><div><strong>${d.dayLabel}</strong><span class="model-chip" style="margin-left:6px; ${badgeStyle}">${d.sourceModel}</span></div><span class="tag mobile-inline-tag ${tagClass}">${d.signalText}</span></td>
-        <td class="m-ord-3" data-label="Base (${resort.elevations[2].feet.toLocaleString()}')">${d.bMin}° / ${d.bMax}°F</td>
-        <td class="m-ord-2" data-label="Mid (${resort.elevations[1].feet.toLocaleString()}')">${d.mMin}° / ${d.mMax}°F</td>
-        <td class="m-ord-1" data-label="Summit (${resort.elevations[0].feet.toLocaleString()}')"><strong style="color:var(--cyan)">${d.sMin}° / ${d.sMax}°F</strong></td>
+        <td class="cell-day-header"><div style="white-space:nowrap;"><strong>${d.dayLabel}</strong><span class="model-chip" style="margin-left:6px; ${badgeStyle}">${d.sourceModel}</span></div><span class="tag mobile-inline-tag ${tagClass}">${d.signalText}</span></td>
+        <td class="m-ord-3" data-label="Base (${resort.elevations[2].feet.toLocaleString()}')"><span style="white-space:nowrap;">${d.bMin}° / ${d.bMax}°F</span></td>
+        <td class="m-ord-2" data-label="Mid (${resort.elevations[1].feet.toLocaleString()}')"><span style="white-space:nowrap;">${d.mMin}° / ${d.mMax}°F</span></td>
+        <td class="m-ord-1" data-label="Summit (${resort.elevations[0].feet.toLocaleString()}')"><strong style="color:var(--cyan); white-space:nowrap;">${d.sMin}° / ${d.sMax}°F</strong></td>
         <td class="m-ord-5" data-label="Est. Snow Line">~${d.snowLineFt.toLocaleString()} ft</td>
-        <td class="m-ord-4" data-label="Snow (Sum/Base)"><strong>${d.sSnow.toFixed(1)}"</strong> / ${d.bSnow.toFixed(1)}"</td>
-        <td class="m-ord-6" data-label="Ski-Day Wind (8a–4p)">${d.sWind} mph <span style="color:var(--muted)">(G ${d.sGust})</span></td>
+        <td class="m-ord-4" data-label="Snow (Sum/Base)"><span style="white-space:nowrap;"><strong>${d.sSnow.toFixed(1)}"</strong> / ${d.bSnow.toFixed(1)}"</span></td>
+        <td class="m-ord-6" data-label="Ski-Day Wind (8a–4p)"><span style="white-space:nowrap;">${d.sWind} mph <span style="color:var(--muted)">(G ${d.sGust})</span></span></td>
         <td class="cell-desktop-signal"><span class="tag ${tagClass}">${d.signalText}</span></td>
       </tr>`;
   }).join("");
@@ -3249,13 +3472,22 @@ function drawChart() {
   }
 
   function drawXAxis() {
-    const xStep = isNarrow ? 12 : 8;
+    const xStep = W < 460 ? 16 : isNarrow ? 12 : 8;
     ctx.fillStyle = "#94a3b8";
     for (let i = 0; i < hours; i += xStep) {
       const x = xFor(i);
-      const lbl = formatHourShort(times[i]);
-      ctx.fillText(lbl, Math.max(padL, Math.min(W - 60, x - 20)), H - 8);
+      if (i === 0) {
+        ctx.textAlign = "left";
+        ctx.fillText(formatHourShort(times[i]), padL, H - 8);
+      } else if (i + xStep >= hours && x > W - padR - 42) {
+        ctx.textAlign = "right";
+        ctx.fillText(formatHourShort(times[i]), W - padR, H - 8);
+      } else {
+        ctx.textAlign = "center";
+        ctx.fillText(formatHourShort(times[i]), x, H - 8);
+      }
     }
+    ctx.textAlign = "left";
   }
 
   function drawRefLine(yFor, val, minV, maxV, color, label, dashed = true) {
@@ -3303,14 +3535,16 @@ function drawChart() {
   }
 
   function drawLegend(items) {
-    const itemW = isNarrow ? Math.floor((W - padL - 6) / items.length) : 122;
-    let lx = Math.max(padL, W - itemW * items.length - 4);
-    items.forEach((item) => {
+    const gap = isNarrow ? 12 : 18;
+    const widths = items.map((item) => 13 + ctx.measureText(item.label).width);
+    const totalW = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, items.length - 1);
+    let lx = Math.max(padL, W - padR - totalW);
+    items.forEach((item, idx) => {
       ctx.fillStyle = item.color;
       ctx.fillRect(lx, 6, 9, 9);
       ctx.fillStyle = "#f1f5f9";
       ctx.fillText(item.label, lx + 13, 14);
-      lx += itemW;
+      lx += widths[idx] + gap;
     });
   }
 
@@ -3430,6 +3664,98 @@ function drawChart() {
       readoutEl.textContent = `48h Total: ${sAcc.toFixed(1)}" Summit / ${bAcc.toFixed(1)}" Base • Peak ${Math.max(...sRate).toFixed(2)}"/hr`;
     }
     subtitleEl.textContent = `${resort.name} — ${modelTag} Hourly Summit Snowfall Bars + Running 48-Hour Accumulation Curves`;
+    return;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODE 2B: PRECIPITATION TYPE (SNOW / FREEZING RAIN-MIX / RAIN)
+  // ---------------------------------------------------------------------------
+  if (metric === "precip") {
+    const sSnow = sliceArr(sumSrc, sumPack.gfs, "snowfall").map((v) => v || 0);
+    const sRain = sliceArr(sumSrc, sumPack.gfs, "rain").map((v) => v || 0);
+    const sPrecip = sliceArr(sumSrc, sumPack.gfs, "precipitation").map((v) => v || 0);
+    const sCode = sliceArr(sumSrc, sumPack.gfs, "weather_code");
+    const bRain = sliceArr(baseSrc, basePack.gfs, "rain").map((v) => v || 0);
+    const bPrecip = sliceArr(baseSrc, basePack.gfs, "precipitation").map((v) => v || 0);
+    const bCode = sliceArr(baseSrc, basePack.gfs, "weather_code");
+    const bSnow = sliceArr(baseSrc, basePack.gfs, "snowfall").map((v) => v || 0);
+
+    // Liquid-equivalent hourly precip rate (inches/hr) + phase classification
+    const liqRates = times.map((_, i) => Math.max(sPrecip[i], sRain[i], sSnow[i] * 0.1));
+    const phases = times.map((_, i) => classifyHourlyPrecipPhase(sTemps[i], sSnow[i], sRain[i], sPrecip[i], sCode[i]));
+    const basePhases = times.map((_, i) => classifyHourlyPrecipPhase(bTemps[i], bSnow[i], bRain[i], bPrecip[i], bCode[i]));
+
+    const cumLiq = [];
+    let accLiq = 0;
+    let snowHrs = 0, mixHrs = 0, rainHrs = 0;
+    for (let i = 0; i < hours; i++) {
+      accLiq += liqRates[i];
+      cumLiq.push(accLiq);
+      if (liqRates[i] > 0.002 || phases[i] !== "none") {
+        if (phases[i] === "snow") snowHrs++;
+        else if (phases[i] === "sleet") mixHrs++;
+        else if (phases[i] === "rain") rainHrs++;
+      }
+    }
+
+    const maxRate = Math.max(0.20, Math.ceil((Math.max(...liqRates) + 0.04) * 10) / 10);
+    const step = maxRate <= 0.25 ? 0.05 : maxRate <= 0.6 ? 0.1 : 0.2;
+    const yFor = drawGridAndYAxis(0, maxRate, step, (v) => `${v.toFixed(2)}"`);
+    drawXAxis();
+
+    const barW = Math.max(3, (plotW / hours) * 0.72);
+    for (let i = 0; i < hours; i++) {
+      const rate = liqRates[i];
+      if (rate <= 0.001 && phases[i] === "none") continue;
+      const drawRate = Math.max(rate, maxRate * 0.05);
+      const yTop = yFor(drawRate);
+      const bh = Math.max(3, padT + plotH - yTop);
+      const bx = xFor(i) - barW / 2;
+
+      const phaseCol = phases[i] === "rain" ? "#ff3b5c"
+        : phases[i] === "sleet" ? "#ff7b00"
+          : "#00e5ff";
+
+      ctx.fillStyle = phaseCol;
+      ctx.globalAlpha = hi === i ? 0.95 : 0.65;
+      ctx.fillRect(bx, yTop, barW, bh);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(bx, yTop, barW, 2.5);
+
+      // Show subtle orange/red diamond near top if Base is raining or freezing-raining while Summit is snowing!
+      if (phases[i] === "snow" && (basePhases[i] === "rain" || basePhases[i] === "sleet")) {
+        ctx.fillStyle = basePhases[i] === "rain" ? "#ff3b5c" : "#ff7b00";
+        ctx.beginPath();
+        ctx.arc(xFor(i), padT + 8, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Subtle scaled cumulative liquid line (0..accLiq mapped onto 0..maxRate*0.85 for visual trend)
+    if (accLiq > 0.01) {
+      const scaledCum = cumLiq.map((v) => (v / accLiq) * (maxRate * 0.82));
+      plotLine(scaledCum, yFor, "#e2e8f0", 1.8, 0, true);
+    }
+
+    drawLegend([
+      { label: "SNOW", color: "#00e5ff" },
+      { label: "MIX/ICE", color: "#ff7b00" },
+      { label: "RAIN", color: "#ff3b5c" }
+    ]);
+
+    if (hi != null) {
+      drawHoverCrosshair(yFor, [{ val: liqRates[hi], color: phases[hi] === "rain" ? "#ff3b5c" : phases[hi] === "sleet" ? "#ff7b00" : "#00e5ff" }]);
+      const phLabel = phases[hi] === "snow" ? `SNOW (${sSnow[hi].toFixed(2)}"/h)`
+        : phases[hi] === "sleet" ? `FREEZING RAIN / MIX (${liqRates[hi].toFixed(2)}"/h)`
+          : phases[hi] === "rain" ? `RAIN (${liqRates[hi].toFixed(2)}"/h)`
+            : "DRY";
+      const baseWarn = (phases[hi] === "snow" && basePhases[hi] !== "snow" && basePhases[hi] !== "none")
+        ? ` • Base: ${basePhases[hi].toUpperCase()}` : "";
+      readoutEl.textContent = `${hoverTimeLabel} • ${phLabel} • Sum ${Math.round(sTemps[hi])}° / Base ${Math.round(bTemps[hi])}°F${baseWarn}`;
+    } else {
+      readoutEl.textContent = `48h Liquid: ${accLiq.toFixed(2)}" • Snow: ${snowHrs}h • Mix/Ice: ${mixHrs}h • Rain: ${rainHrs}h`;
+    }
+    subtitleEl.textContent = `${resort.name} — ${modelTag} Hourly Precip Rate (in/hr liq) by Phase • Dashed white line = Cumulative Trend`;
     return;
   }
 
