@@ -817,8 +817,12 @@ function setWeatherFxOverride(fxKey, jumpToMountain = false) {
 // VIEW & LAYER NAVIGATION
 // =============================================================================
 function switchView(viewId) {
+  const prevView = activeView;
   activeView = viewId;
   savePreferences();
+  if (prevView !== viewId) {
+    trackEvent("view_changed", { view: viewId });
+  }
 
   const mobileViewSel = document.getElementById("mobile-view-select");
   if (mobileViewSel && mobileViewSel.value !== viewId) mobileViewSel.value = viewId;
@@ -849,6 +853,7 @@ function setTopoLayer(layer) {
   activeTopoLayer = layer;
   savePreferences();
   syncTopoButtons();
+  trackEvent("topo_layer_switched", { layer, resort: activeView });
   if (activeView !== "pick" && activeView !== "sources" && store[activeView]) {
     renderMountainProfileOverlay(store[activeView]);
   }
@@ -2080,7 +2085,7 @@ async function renderMountainProfileOverlay(dataPack) {
   }
 
   const linksHtml = (resort.reportLinks || [{ label: "OFFICIAL TRAIL MAP", url: resort.trailMapUrl }])
-    .map((lnk) => `<a href="${lnk.url}" target="_blank" rel="noopener" class="resort-ext-link">${lnk.label} &#8599;</a>`)
+    .map((lnk) => `<a href="${lnk.url}" target="_blank" rel="noopener" class="resort-ext-link" onclick="trackEvent('report_link_clicked',{resort:'${resort.id}',label:'${lnk.label}'})">${lnk.label} &#8599;</a>`)
     .join(" ");
   document.getElementById("stage-aspect-badge").innerHTML =
     `<span class="resort-report-links"><span style="color:#e2e8f0;">${resort.name.toUpperCase()}</span> ${linksHtml}</span>`;
@@ -2769,6 +2774,7 @@ function renderCurrentView() {
 
 function setSkiHourlyDay(offset) {
   skiHourlyDayOffset = offset === 1 ? 1 : 0;
+  trackEvent("hourly_strip_toggled", { day_offset: skiHourlyDayOffset, focus: skiHourlyFocus, resort: activeView });
   const b0 = document.getElementById("hourly-day-0");
   const b1 = document.getElementById("hourly-day-1");
   if (b0) b0.classList.toggle("active", skiHourlyDayOffset === 0);
@@ -2781,6 +2787,7 @@ function setSkiHourlyDay(offset) {
 function setSkiHourlyFocus(focusBand) {
   skiHourlyFocus = focusBand === "base" ? "base" : "summit";
   savePreferences();
+  trackEvent("hourly_strip_toggled", { day_offset: skiHourlyDayOffset, focus: skiHourlyFocus, resort: activeView });
   const bs = document.getElementById("hourly-focus-summit");
   const bb = document.getElementById("hourly-focus-base");
   if (bs) bs.classList.toggle("active", skiHourlyFocus === "summit");
@@ -3324,6 +3331,7 @@ function setChartMetric(metric) {
   activeChartMetric = metric || "temp";
   chartHoverIndex = null;
   savePreferences();
+  trackEvent("chart_metric_selected", { metric: activeChartMetric, resort: activeView });
   const sel = document.getElementById("chart-metric-select");
   if (sel && sel.value !== activeChartMetric) sel.value = activeChartMetric;
   drawChart();
@@ -4117,10 +4125,12 @@ window.addEventListener("beforeinstallprompt", (e) => {
 
 window.addEventListener("appinstalled", () => {
   deferredInstallPrompt = null;
+  trackEvent("pwa_installed", getMobilePlatformInfo());
   updateInstallButtonVisibility();
 });
 
 async function triggerPwaInstall() {
+  trackEvent("pwa_install_clicked", { has_native_prompt: !!deferredInstallPrompt, ...getMobilePlatformInfo() });
   if (deferredInstallPrompt) {
     deferredInstallPrompt.prompt();
     try {
@@ -4146,6 +4156,55 @@ if ("serviceWorker" in navigator && (window.location.protocol === "https:" || wi
 }
 
 // =============================================================================
+// PRIVACY-FRIENDLY POSTHOG ANALYTICS (LIVE GITHUB PAGES ONLY — SKIPPED LOCALLY)
+// =============================================================================
+const POSTHOG_KEY = "phc_yFnHuRS2AD6NydAHvTKY5WFL3a7ayb8UUri6izvcwX3u";
+const POSTHOG_API_HOST = "https://us.i.posthog.com";
+const POSTHOG_CDN_SRC = "https://us-assets.i.posthog.com/static/array.js";
+let analyticsReady = false;
+const analyticsQueue = [];
+
+function trackEvent(eventName, props = {}) {
+  try {
+    if (analyticsReady && window.posthog && typeof window.posthog.capture === "function") {
+      window.posthog.capture(eventName, props);
+    } else if (analyticsQueue.length < 25) {
+      analyticsQueue.push([eventName, props]);
+    }
+  } catch (_) {}
+}
+
+function initAnalytics() {
+  const isHostedLive = window.location.hostname === "doowrah-sys.github.io";
+  let forceAnalytics = false;
+  try { forceAnalytics = new URLSearchParams(window.location.search).get("analytics") === "1"; } catch (_) {}
+  if (!isHostedLive && !forceAnalytics) return;
+
+  const s = document.createElement("script");
+  s.async = true;
+  s.src = POSTHOG_CDN_SRC;
+  s.onload = () => {
+    if (!window.posthog || typeof window.posthog.init !== "function") return;
+    window.posthog.init(POSTHOG_KEY, {
+      api_host: POSTHOG_API_HOST,
+      person_profiles: "identified_only",
+      disable_session_recording: true
+    });
+    const plat = getMobilePlatformInfo();
+    window.posthog.register({
+      app_mode: isRunningStandalone() ? "pwa" : "browser",
+      device_type: plat.isIOS ? "ios" : plat.isAndroid ? "android" : "desktop"
+    });
+    analyticsReady = true;
+    while (analyticsQueue.length > 0) {
+      const [ev, pr] = analyticsQueue.shift();
+      window.posthog.capture(ev, pr);
+    }
+  };
+  document.head.appendChild(s);
+}
+
+// =============================================================================
 // BOOTSTRAP
 // =============================================================================
 loadPreferences();
@@ -4161,4 +4220,5 @@ if (weatherFxOverride !== "auto") {
 }
 // Sync active tab UI before loading data
 switchView(activeView);
+initAnalytics();
 loadAllData({ forceLive: false });
