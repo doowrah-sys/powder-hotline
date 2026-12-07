@@ -60,6 +60,7 @@
           <option value="bretton">&#9650; Bretton Woods (3,100')</option>
           <option value="pick">&#9733; Pick of the Week</option>
           <option value="sources">&#9881; Info &amp; Test Tools</option>
+          <option value="share">&#8599; Share App (QR)</option>
         </select>
       </div>
       <div class="resort-tabs" role="tablist">
@@ -77,6 +78,9 @@
         </button>
         <button class="tab-btn sources-tab" id="tab-sources" onclick="switchView('sources')">
           &#9881; Info &amp; Test Tools
+        </button>
+        <button class="tab-btn share-tab" id="tab-share" onclick="switchView('share')">
+          &#8599; Share
         </button>
       </div>
       <div class="sync-meta-wrap">
@@ -499,6 +503,36 @@
           </div>
         </div>
       </details>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 4: SHARE APP (CUSTOM SKI-MOUNTAIN QR + COPY LINK)    -->
+    <!-- ========================================================= -->
+    <div id="share-view" class="hidden">
+      <div class="share-card">
+        <div class="share-header">
+          <div class="pick-kicker" style="margin-bottom:4px;">&#8599; Share With Family &amp; Ski Crew</div>
+          <h2 class="share-title">Scan to Open Powder Hotline</h2>
+          <p class="subtitle">Point any iPhone or Android camera at the code below—works offline in the lodge.</p>
+        </div>
+
+        <div class="share-qr-frame">
+          <img id="share-qr-img" src="./assets/share-qr.svg" alt="QR Code for Harwood White Mountain Powder Hotline" class="share-qr-img" />
+        </div>
+
+        <div class="share-link-box">
+          <a href="https://doowrah-sys.github.io/powder-hotline/" target="_blank" rel="noopener" class="share-url-text" id="share-url-text">
+            https://doowrah-sys.github.io/powder-hotline/
+          </a>
+          <button class="primary-btn share-copy-btn" id="copy-share-link-btn" onclick="copyShareLink()">Copy Link</button>
+        </div>
+
+        <div class="share-install-tip">
+          <span><strong>iPhone:</strong> Tap Share (&square;&uarr;) &rarr; Add to Home Screen</span>
+          <span class="share-tip-dot">&bull;</span>
+          <span><strong>Android:</strong> Tap <strong>+ Install App</strong> in the top bar</span>
+        </div>
+      </div>
     </div>
 
     <!-- Shared Drawer: Custom Snow Alert Thresholds -->

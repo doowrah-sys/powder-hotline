@@ -1,4 +1,4 @@
-const CACHE_NAME = "powder-hotline-shell-v9";
+const CACHE_NAME = "powder-hotline-shell-v10";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -9,7 +9,8 @@ const SHELL_ASSETS = [
   "./assets/app.js",
   "./assets/icon.svg",
   "./assets/icon-192.png",
-  "./assets/icon-512.png"
+  "./assets/icon-512.png",
+  "./assets/share-qr.svg"
 ];
 
 self.addEventListener("install", (event) => {

@@ -178,14 +178,14 @@ function loadPreferences() {
     const fx = params.get("fx");
     if (fx) weatherFxOverride = fx;
     const r = params.get("resort");
-    if (["cannon", "waterville", "bretton", "pick", "sources"].includes(r)) activeView = r;
+    if (["cannon", "waterville", "bretton", "pick", "sources", "share"].includes(r)) activeView = r;
   } catch (_) {}
 }
 
 function savePreferences() {
   safeSetLocal(STORAGE_KEYS.PREFS, {
     topoLayer: activeTopoLayer,
-    activeView: activeView === "sources" ? "cannon" : activeView,
+    activeView: (activeView === "sources" || activeView === "share") ? "cannon" : activeView,
     chartMetric: activeChartMetric,
     showLiftNames,
     skiHourlyFocus
@@ -836,16 +836,49 @@ function switchView(viewId) {
       if (b) b.classList.toggle("active", id === "base");
     });
   }
-  ["cannon", "waterville", "bretton", "pick", "sources"].forEach((id) => {
+  ["cannon", "waterville", "bretton", "pick", "sources", "share"].forEach((id) => {
     const btn = document.getElementById("tab-" + id);
     if (btn) btn.classList.toggle("active", id === viewId);
   });
 
-  document.getElementById("resort-view").classList.toggle("hidden", viewId === "pick" || viewId === "sources");
+  document.getElementById("resort-view").classList.toggle("hidden", viewId === "pick" || viewId === "sources" || viewId === "share");
   document.getElementById("pick-view").classList.toggle("hidden", viewId !== "pick");
   document.getElementById("sources-view").classList.toggle("hidden", viewId !== "sources");
+  const shareView = document.getElementById("share-view");
+  if (shareView) shareView.classList.toggle("hidden", viewId !== "share");
 
   renderCurrentView();
+}
+
+function copyShareLink() {
+  const url = "https://doowrah-sys.github.io/powder-hotline/";
+  const btn = document.getElementById("copy-share-link-btn");
+  const markCopied = () => {
+    trackEvent("share_link_copied", { url });
+    if (!btn) return;
+    btn.textContent = "Copied!";
+    setTimeout(() => { btn.textContent = "Copy Link"; }, 2000);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(markCopied).catch(() => {
+      fallbackCopyText(url);
+      markCopied();
+    });
+  } else {
+    fallbackCopyText(url);
+    markCopied();
+  }
+}
+
+function fallbackCopyText(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch (_) {}
+  document.body.removeChild(ta);
 }
 
 function setTopoLayer(layer) {
@@ -1734,7 +1767,7 @@ function init3DEngineIfNeeded() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
 
-    if (atmosphereFX && activeView !== "pick" && activeView !== "sources") {
+    if (atmosphereFX && activeView !== "pick" && activeView !== "sources" && activeView !== "share") {
       atmosphereFX.step(dt);
     }
 
@@ -2767,7 +2800,7 @@ function renderCurrentView() {
 
   if (activeView === "pick") {
     renderPickOfWeekView();
-  } else if (activeView !== "sources") {
+  } else if (activeView !== "sources" && activeView !== "share") {
     renderSingleResortView(store[activeView]);
   }
 }
