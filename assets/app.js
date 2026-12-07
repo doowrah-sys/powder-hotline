@@ -819,6 +819,7 @@ function setWeatherFxOverride(fxKey, jumpToMountain = false) {
 function switchView(viewId) {
   const prevView = activeView;
   activeView = viewId;
+  if (typeof stopMapPlaybackTimer === "function") stopMapPlaybackTimer();
   savePreferences();
   if (prevView !== viewId) {
     trackEvent("view_changed", { view: viewId });
@@ -934,12 +935,27 @@ function createAtmosphereEngine() {
     precipType: "none",
     rate: "DRY",
     windSpeed: 14,
-    windScreenX: 0.4 // -1..+1 horizontal screen drift from wind
+    targetWindSpeed: 14,
+    windScreenX: 0.4,
+    targetWindScreenX: 0.4,
+    isNight: false,
+    nightBlend: 0,
+    targetNightBlend: 0,
+    sunAlpha: 0,
+    targetSunAlpha: 0,
+    mistAlpha: 0,
+    targetMistAlpha: 0
   };
 
   let bgParticles = [];
   let fgParticles = [];
+  let glints = [];
   let clouds = [];
+  let activePrecipType = "none";
+  let precipAlpha = 0;
+  let targetPrecipAlpha = 0;
+  let precipFadeSpeed = 1.6;
+  let pendingPrecip = null;
   let flashAlpha = 0;
   let nextFlashIn = 4.5;
   let elapsed = 0;
@@ -956,218 +972,389 @@ function createAtmosphereEngine() {
     });
   }
 
-  function rebuildParticles() {
-    bgParticles = [];
-    fgParticles = [];
-    clouds = [];
+  function makeCloud(isFog, sky, fadeIn) {
+    const targetAlpha = isFog
+      ? 0.14 + Math.random() * 0.14
+      : sky === "mostly_clear"
+        ? 0.10 + Math.random() * 0.08
+        : sky === "partly_cloudy"
+          ? 0.14 + Math.random() * 0.12
+          : 0.20 + Math.random() * 0.16;
+    return {
+      x: Math.random() * (width + 320) - 160,
+      y: isFog
+        ? height * (0.08 + Math.random() * 0.72)
+        : height * (0.04 + Math.random() * 0.36),
+      rx: (isFog ? 130 : 85) + Math.random() * 145,
+      ry: (isFog ? 44 : 26) + Math.random() * 38,
+      baseSpeed: 8 + Math.random() * 16,
+      curAlpha: fadeIn ? 0 : targetAlpha,
+      targetAlpha,
+      phase: Math.random() * Math.PI * 2
+    };
+  }
 
-    const isMobile = width <= 640;
-    const densityScale = isMobile ? 0.68 : 1.0;
-
-    // 1. Volumetric drifting sky clouds across the upper blank space
-    let cloudCount = 0;
-    if (state.sky === "mostly_clear") cloudCount = 3;
-    else if (state.sky === "partly_cloudy") cloudCount = 7;
-    else if (state.sky === "overcast" || state.sky === "storm" || state.precipType !== "none") cloudCount = 11;
-    else if (state.sky === "fog") cloudCount = 14;
-
-    for (let i = 0; i < cloudCount; i++) {
-      const isFog = state.sky === "fog";
-      clouds.push({
-        x: Math.random() * (width + 320) - 160,
-        y: isFog
-          ? height * (0.08 + Math.random() * 0.72)
-          : height * (0.04 + Math.random() * 0.36),
-        rx: (isFog ? 130 : 85) + Math.random() * 145,
-        ry: (isFog ? 44 : 26) + Math.random() * 38,
-        speed: (8 + Math.random() * 16) * (0.6 + state.windSpeed / 30),
-        alpha: isFog
-          ? 0.14 + Math.random() * 0.14
-          : state.sky === "mostly_clear"
-            ? 0.10 + Math.random() * 0.08
-            : state.sky === "partly_cloudy"
-              ? 0.14 + Math.random() * 0.12
-              : 0.20 + Math.random() * 0.16,
-        phase: Math.random() * Math.PI * 2
-      });
+  function makePrecipParticle(type, isFg, idx, fadeIn) {
+    if (type === "snow") {
+      return isFg
+        ? {
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: 2.0 + Math.random() * 3.4,
+            vy: 42 + Math.random() * 58,
+            swayAmp: 18 + Math.random() * 28,
+            swayFreq: 0.9 + Math.random() * 1.6,
+            phase: Math.random() * Math.PI * 2,
+            alpha: 0.55 + Math.random() * 0.40,
+            fade: fadeIn ? 0 : 1,
+            fadingOut: false,
+            tint: idx % 4 === 0 ? "#b8f2ff" : "#ffffff"
+          }
+        : {
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: 1.0 + Math.random() * 1.8,
+            vy: 24 + Math.random() * 34,
+            swayAmp: 12 + Math.random() * 20,
+            swayFreq: 0.7 + Math.random() * 1.4,
+            phase: Math.random() * Math.PI * 2,
+            alpha: 0.32 + Math.random() * 0.42,
+            fade: fadeIn ? 0 : 1,
+            fadingOut: false
+          };
     }
-
-    // 2. Full-viewport snow, sleet, or rain particles (far background + near foreground)
-    if (state.precipType === "snow") {
-      const bgCount = Math.round((state.rate === "HEAVY" ? 130 : state.rate === "MOD" ? 80 : 45) * densityScale);
-      const fgCount = Math.round((state.rate === "HEAVY" ? 95 : state.rate === "MOD" ? 55 : 30) * densityScale);
-
-      for (let i = 0; i < bgCount; i++) {
-        bgParticles.push({
+    if (type === "rain") {
+      return isFg
+        ? {
+            x: Math.random() * width,
+            y: Math.random() * height,
+            len: 16 + Math.random() * 18,
+            vy: 420 + Math.random() * 220,
+            alpha: 0.38 + Math.random() * 0.34,
+            fade: fadeIn ? 0 : 1,
+            fadingOut: false
+          }
+        : {
+            x: Math.random() * width,
+            y: Math.random() * height,
+            len: 10 + Math.random() * 12,
+            vy: 290 + Math.random() * 180,
+            alpha: 0.24 + Math.random() * 0.24,
+            fade: fadeIn ? 0 : 1,
+            fadingOut: false
+          };
+    }
+    // sleet
+    return isFg
+      ? {
           x: Math.random() * width,
           y: Math.random() * height,
-          r: 1.0 + Math.random() * 1.8,
-          vy: 24 + Math.random() * 34,
-          swayAmp: 12 + Math.random() * 20,
-          swayFreq: 0.7 + Math.random() * 1.4,
-          phase: Math.random() * Math.PI * 2,
-          alpha: 0.32 + Math.random() * 0.42
-        });
-      }
-      for (let i = 0; i < fgCount; i++) {
-        fgParticles.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          r: 2.0 + Math.random() * 3.4,
-          vy: 42 + Math.random() * 58,
-          swayAmp: 18 + Math.random() * 28,
-          swayFreq: 0.9 + Math.random() * 1.6,
-          phase: Math.random() * Math.PI * 2,
-          alpha: 0.55 + Math.random() * 0.40,
-          tint: i % 4 === 0 ? "#b8f2ff" : "#ffffff"
-        });
-      }
-    } else if (state.precipType === "rain") {
-      const bgCount = Math.round((state.rate === "HEAVY" ? 110 : state.rate === "MOD" ? 70 : 42) * densityScale);
-      const fgCount = Math.round((state.rate === "HEAVY" ? 75 : state.rate === "MOD" ? 45 : 26) * densityScale);
-      for (let i = 0; i < bgCount; i++) {
-        bgParticles.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          len: 10 + Math.random() * 12,
-          vy: 290 + Math.random() * 180,
-          alpha: 0.24 + Math.random() * 0.24
-        });
-      }
-      for (let i = 0; i < fgCount; i++) {
-        fgParticles.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          len: 16 + Math.random() * 18,
-          vy: 420 + Math.random() * 220,
-          alpha: 0.38 + Math.random() * 0.34
-        });
-      }
-    } else if (state.precipType === "sleet") {
-      const bgCount = Math.round(75 * densityScale);
-      const fgCount = Math.round(55 * densityScale);
-      for (let i = 0; i < bgCount; i++) {
-        bgParticles.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          kind: i % 2 === 0 ? "pellet" : "streak",
-          r: 1.4 + Math.random() * 1.5,
-          len: 10 + Math.random() * 8,
-          vy: 190 + Math.random() * 140,
-          alpha: 0.35 + Math.random() * 0.3
-        });
-      }
-      for (let i = 0; i < fgCount; i++) {
-        fgParticles.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          kind: i % 2 === 0 ? "pellet" : "streak",
+          kind: idx % 2 === 0 ? "pellet" : "streak",
           r: 2.0 + Math.random() * 1.8,
           len: 13 + Math.random() * 10,
           vy: 260 + Math.random() * 160,
-          alpha: 0.55 + Math.random() * 0.35
-        });
-      }
-    } else if (state.sky === "clear" || state.sky === "mostly_clear") {
-      // Subtle twinkling high-altitude alpine diamond dust / sun glints in the clear sky
-      const glintCount = Math.round(28 * densityScale);
-      for (let i = 0; i < glintCount; i++) {
-        bgParticles.push({
+          alpha: 0.55 + Math.random() * 0.35,
+          fade: fadeIn ? 0 : 1,
+          fadingOut: false
+        }
+      : {
           x: Math.random() * width,
-          y: Math.random() * height * 0.65,
-          r: 0.9 + Math.random() * 1.6,
-          phase: Math.random() * Math.PI * 2,
-          freq: 1.2 + Math.random() * 2.2
-        });
-      }
+          y: Math.random() * height,
+          kind: idx % 2 === 0 ? "pellet" : "streak",
+          r: 1.4 + Math.random() * 1.5,
+          len: 10 + Math.random() * 8,
+          vy: 190 + Math.random() * 140,
+          alpha: 0.35 + Math.random() * 0.30,
+          fade: fadeIn ? 0 : 1,
+          fadingOut: false
+        };
+  }
+
+  function getTargetPrecipCounts(type, rate) {
+    const densityScale = width <= 640 ? 0.68 : 1.0;
+    if (type === "snow") {
+      return {
+        bg: Math.round((rate === "HEAVY" ? 130 : rate === "MOD" ? 80 : 45) * densityScale),
+        fg: Math.round((rate === "HEAVY" ? 95 : rate === "MOD" ? 55 : 30) * densityScale)
+      };
+    }
+    if (type === "rain") {
+      return {
+        bg: Math.round((rate === "HEAVY" ? 110 : rate === "MOD" ? 70 : 42) * densityScale),
+        fg: Math.round((rate === "HEAVY" ? 75 : rate === "MOD" ? 45 : 26) * densityScale)
+      };
+    }
+    if (type === "sleet") {
+      return {
+        bg: Math.round(75 * densityScale),
+        fg: Math.round(55 * densityScale)
+      };
+    }
+    return { bg: 0, fg: 0 };
+  }
+
+  function ensureGlints() {
+    if (glints.length > 0) return;
+    const densityScale = width <= 640 ? 0.68 : 1.0;
+    const glintCount = Math.round(28 * densityScale);
+    for (let i = 0; i < glintCount; i++) {
+      glints.push({
+        x: Math.random() * width,
+        y: Math.random() * height * 0.65,
+        r: 0.9 + Math.random() * 1.6,
+        phase: Math.random() * Math.PI * 2,
+        freq: 1.2 + Math.random() * 2.2
+      });
     }
   }
 
-  function configure(wx, windSpeedMph, windDirFromDeg) {
-    state.sky = wx.sky || "overcast";
-    state.precipType = wx.precipType || "none";
-    state.rate = wx.rate || "DRY";
-    state.windSpeed = Math.max(4, windSpeedMph || 12);
+  function spawnPrecipPool(type, rate, fadeIn) {
+    bgParticles = [];
+    fgParticles = [];
+    const counts = getTargetPrecipCounts(type, rate);
+    for (let i = 0; i < counts.bg; i++) bgParticles.push(makePrecipParticle(type, false, i, fadeIn));
+    for (let i = 0; i < counts.fg; i++) fgParticles.push(makePrecipParticle(type, true, i, fadeIn));
+  }
+
+  function adjustPrecipPoolSmooth(type, rate) {
+    const counts = getTargetPrecipCounts(type, rate);
+    const tuneList = (list, targetN, isFg) => {
+      let alive = 0;
+      for (let i = 0; i < list.length; i++) {
+        if (alive < targetN) {
+          list[i].fadingOut = false;
+          alive++;
+        } else {
+          list[i].fadingOut = true;
+        }
+      }
+      while (alive < targetN) {
+        list.push(makePrecipParticle(type, isFg, list.length, true));
+        alive++;
+      }
+    };
+    tuneList(bgParticles, counts.bg, false);
+    tuneList(fgParticles, counts.fg, true);
+  }
+
+  function reconcileClouds(smooth) {
+    let targetCount = 0;
+    if (state.sky === "mostly_clear") targetCount = 3;
+    else if (state.sky === "partly_cloudy") targetCount = 7;
+    else if (state.sky === "overcast" || state.sky === "storm" || state.precipType !== "none") targetCount = 11;
+    else if (state.sky === "fog") targetCount = 14;
+    const isFog = state.sky === "fog";
+
+    if (!smooth) {
+      clouds = [];
+      for (let i = 0; i < targetCount; i++) clouds.push(makeCloud(isFog, state.sky, false));
+      return;
+    }
+
+    let kept = 0;
+    for (let i = 0; i < clouds.length; i++) {
+      if (kept < targetCount) {
+        clouds[i].targetAlpha = isFog
+          ? 0.18 + (i % 3) * 0.04
+          : state.sky === "mostly_clear"
+            ? 0.11 + (i % 3) * 0.025
+            : state.sky === "partly_cloudy"
+              ? 0.16 + (i % 3) * 0.03
+              : 0.22 + (i % 3) * 0.04;
+        kept++;
+      } else {
+        clouds[i].targetAlpha = 0;
+      }
+    }
+    while (kept < targetCount) {
+      clouds.push(makeCloud(isFog, state.sky, true));
+      kept++;
+    }
+  }
+
+  function configure(wx, windSpeedMph, windDirFromDeg, nightFactor = 0, smooth = false) {
+    const newSky = wx.sky || "overcast";
+    const newPrecip = wx.precipType || "none";
+    const newRate = wx.rate || "DRY";
+    const numNight = typeof nightFactor === "boolean" ? (nightFactor ? 1 : 0) : Math.max(0, Math.min(1, Number(nightFactor) || 0));
+
+    state.sky = newSky;
+    state.precipType = newPrecip;
+    state.rate = newRate;
+    state.targetWindSpeed = Math.max(4, windSpeedMph || 12);
+    state.targetNightBlend = numNight;
+    state.isNight = numNight >= 0.55;
+    state.targetSunAlpha = (newSky === "clear" || newSky === "mostly_clear") ? 1 : (newSky === "partly_cloudy" ? 0.5 : 0);
+    state.targetMistAlpha = (newSky === "fog" && newPrecip === "none") ? 1 : 0;
 
     // Map meteorological wind blow-to direction to gentle horizontal screen drift (-1..1)
     const blowToRad = (((windDirFromDeg + 180) % 360) * Math.PI) / 180;
-    state.windScreenX = Math.sin(blowToRad) * Math.min(1.6, 0.35 + state.windSpeed / 26);
+    state.targetWindScreenX = Math.sin(blowToRad) * Math.min(1.6, 0.35 + state.targetWindSpeed / 26);
 
-    // Apply sky CSS backdrop class to the entire stage window
-    const skyClass = state.precipType === "snow"
+    const skyClass = newPrecip === "snow"
       ? "sky-snow"
-      : state.precipType === "sleet"
+      : newPrecip === "sleet"
         ? "sky-sleet"
-        : state.precipType === "rain"
-          ? (state.sky === "storm" ? "sky-storm" : "sky-rain")
-          : `sky-${state.sky}`;
+        : newPrecip === "rain"
+          ? (newSky === "storm" ? "sky-storm" : "sky-rain")
+          : `sky-${newSky}`;
+    const nextClass = `mountain-canvas-wrap ${skyClass}${state.isNight ? " is-night" : ""}`;
+    if (wrap.className !== nextClass) wrap.className = nextClass;
 
-    wrap.className = `mountain-canvas-wrap ${skyClass}`;
-    syncSize();
-    rebuildParticles();
+    if (!smooth) {
+      syncSize();
+      state.windSpeed = state.targetWindSpeed;
+      state.windScreenX = state.targetWindScreenX;
+      state.nightBlend = state.targetNightBlend;
+      state.sunAlpha = state.targetSunAlpha;
+      state.mistAlpha = state.targetMistAlpha;
+      pendingPrecip = null;
+      activePrecipType = newPrecip;
+      precipAlpha = newPrecip === "none" ? 0 : 1;
+      targetPrecipAlpha = precipAlpha;
+      ensureGlints();
+      reconcileClouds(false);
+      if (newPrecip !== "none") {
+        spawnPrecipPool(newPrecip, newRate, false);
+      } else {
+        bgParticles = [];
+        fgParticles = [];
+      }
+      return;
+    }
+
+    // Smooth live/playback transition — preserve drifting clouds & falling particles!
+    ensureGlints();
+    reconcileClouds(true);
+
+    if (newPrecip === activePrecipType) {
+      pendingPrecip = null;
+      if (newPrecip !== "none") {
+        targetPrecipAlpha = 1;
+        precipFadeSpeed = 1.8;
+        adjustPrecipPoolSmooth(newPrecip, newRate);
+      } else {
+        targetPrecipAlpha = 0;
+      }
+    } else if (newPrecip === "none") {
+      // Snow/rain stopping: let existing particles drift and fade smoothly to 0
+      pendingPrecip = null;
+      targetPrecipAlpha = 0;
+      precipFadeSpeed = 1.55;
+    } else if (activePrecipType === "none" || precipAlpha <= 0.04) {
+      // Starting fresh precip from dry sky: spawn & fade smoothly in
+      pendingPrecip = null;
+      activePrecipType = newPrecip;
+      spawnPrecipPool(newPrecip, newRate, false);
+      precipAlpha = 0;
+      targetPrecipAlpha = 1;
+      precipFadeSpeed = 1.65;
+    } else {
+      // Phase change (e.g. Snow -> Sleet or Sleet -> Rain): fast smooth crossfade!
+      pendingPrecip = { type: newPrecip, rate: newRate };
+      targetPrecipAlpha = 0;
+      precipFadeSpeed = 3.4;
+    }
   }
 
-  function drawSunBackdrop(ctx) {
+  function drawSunBackdrop(ctx, alphaScale) {
+    if (alphaScale <= 0.01) return;
     const sunX = width * 0.70;
     const sunY = height * 0.20;
     const pulse = 1 + Math.sin(elapsed * 0.9) * 0.04;
     const outerR = Math.min(width, height) * 0.42 * pulse;
+    const dayWeight = (1 - state.nightBlend) * alphaScale;
+    const moonWeight = state.nightBlend * alphaScale;
 
-    // Wide atmospheric sunlit glow filling upper sky
-    const halo = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, outerR);
-    halo.addColorStop(0, "rgba(255, 240, 180, 0.55)");
-    halo.addColorStop(0.22, "rgba(255, 209, 102, 0.24)");
-    halo.addColorStop(0.55, "rgba(56, 189, 248, 0.08)");
-    halo.addColorStop(1, "rgba(14, 42, 84, 0)");
-    ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, width, height);
+    if (dayWeight > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = dayWeight;
+      const halo = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, outerR);
+      halo.addColorStop(0, "rgba(255, 240, 180, 0.55)");
+      halo.addColorStop(0.22, "rgba(255, 209, 102, 0.24)");
+      halo.addColorStop(0.55, "rgba(56, 189, 248, 0.08)");
+      halo.addColorStop(1, "rgba(14, 42, 84, 0)");
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, width, height);
 
-    // Subtle slowly rotating sunbeams
-    ctx.save();
-    ctx.translate(sunX, sunY);
-    ctx.rotate(elapsed * 0.04);
-    const rayCount = 10;
-    for (let i = 0; i < rayCount; i++) {
-      ctx.rotate((Math.PI * 2) / rayCount);
-      const grad = ctx.createLinearGradient(0, 0, outerR * 0.9, 0);
-      grad.addColorStop(0, "rgba(255, 224, 130, 0.14)");
-      grad.addColorStop(1, "rgba(255, 224, 130, 0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(0, -3);
-      ctx.lineTo(outerR * 0.9, -18);
-      ctx.lineTo(outerR * 0.9, 18);
-      ctx.lineTo(0, 3);
-      ctx.closePath();
-      ctx.fill();
+      if (alphaScale > 0.65) {
+        ctx.save();
+        ctx.translate(sunX, sunY);
+        ctx.rotate(elapsed * 0.04);
+        const rayCount = 10;
+        for (let i = 0; i < rayCount; i++) {
+          ctx.rotate((Math.PI * 2) / rayCount);
+          const grad = ctx.createLinearGradient(0, 0, outerR * 0.9, 0);
+          grad.addColorStop(0, "rgba(255, 224, 130, 0.14)");
+          grad.addColorStop(1, "rgba(255, 224, 130, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(0, -3);
+          ctx.lineTo(outerR * 0.9, -18);
+          ctx.lineTo(outerR * 0.9, 18);
+          ctx.lineTo(0, 3);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 16, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 244, 204, 0.85)";
+        ctx.fill();
+      }
+      ctx.restore();
     }
-    ctx.restore();
 
-    // Glowing solar disc
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, 16, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(255, 244, 204, 0.85)";
-    ctx.fill();
+    if (moonWeight > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = moonWeight;
+      const moonHalo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, outerR * 0.75);
+      moonHalo.addColorStop(0, "rgba(210, 232, 255, 0.36)");
+      moonHalo.addColorStop(0.28, "rgba(125, 175, 235, 0.14)");
+      moonHalo.addColorStop(1, "rgba(15, 23, 42, 0)");
+      ctx.fillStyle = moonHalo;
+      ctx.fillRect(0, 0, width, height);
+
+      if (alphaScale > 0.65) {
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 12, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(226, 240, 255, 0.82)";
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
   function drawClouds(ctx, dt) {
     if (!clouds.length) return;
     const dir = state.windScreenX >= 0 ? 1 : -1;
+    const speedMul = 0.6 + state.windSpeed / 30;
     let rgb = "203, 213, 225";
-    if (state.precipType === "snow") rgb = "198, 224, 248";
-    else if (state.precipType === "rain" || state.sky === "storm") rgb = "100, 116, 139";
+    if (activePrecipType === "snow") rgb = "198, 224, 248";
+    else if (activePrecipType === "rain" || state.sky === "storm") rgb = "100, 116, 139";
     else if (state.sky === "fog") rgb = "216, 228, 240";
 
-    for (let i = 0; i < clouds.length; i++) {
+    const fadeStep = dt * 0.32;
+    for (let i = clouds.length - 1; i >= 0; i--) {
       const c = clouds[i];
-      c.x += dir * c.speed * dt;
+      if (c.curAlpha < c.targetAlpha) c.curAlpha = Math.min(c.targetAlpha, c.curAlpha + fadeStep);
+      else if (c.curAlpha > c.targetAlpha) c.curAlpha = Math.max(c.targetAlpha, c.curAlpha - fadeStep);
+
+      if (c.targetAlpha <= 0 && c.curAlpha <= 0.003) {
+        clouds.splice(i, 1);
+        continue;
+      }
+
+      c.x += dir * c.baseSpeed * speedMul * dt;
       if (dir > 0 && c.x - c.rx > width + 40) c.x = -c.rx - 30;
       if (dir < 0 && c.x + c.rx < -40) c.x = width + c.rx + 30;
 
       const bobY = c.y + Math.sin(elapsed * 0.35 + c.phase) * 4;
+      const a = c.curAlpha;
       const g = ctx.createRadialGradient(c.x, bobY, c.ry * 0.15, c.x, bobY, c.rx);
-      g.addColorStop(0, `rgba(${rgb}, ${c.alpha})`);
-      g.addColorStop(0.55, `rgba(${rgb}, ${(c.alpha * 0.45).toFixed(3)})`);
+      g.addColorStop(0, `rgba(${rgb}, ${a.toFixed(3)})`);
+      g.addColorStop(0.55, `rgba(${rgb}, ${(a * 0.45).toFixed(3)})`);
       g.addColorStop(1, `rgba(${rgb}, 0)`);
 
       ctx.save();
@@ -1181,10 +1368,20 @@ function createAtmosphereEngine() {
     }
   }
 
-  function stepSnow(ctx, list, dt, isFg) {
+  function stepSnow(ctx, list, dt, isFg, globalAlpha) {
     const windVx = state.windScreenX * (isFg ? 62 : 34);
-    for (let i = 0; i < list.length; i++) {
+    for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i];
+      if (p.fadingOut) {
+        p.fade -= dt * 1.4;
+        if (p.fade <= 0.01) {
+          list.splice(i, 1);
+          continue;
+        }
+      } else if (p.fade < 1) {
+        p.fade = Math.min(1, p.fade + dt * 1.6);
+      }
+
       p.phase += p.swayFreq * dt;
       p.x += (windVx + Math.sin(p.phase) * p.swayAmp) * dt;
       p.y += p.vy * dt;
@@ -1196,11 +1393,12 @@ function createAtmosphereEngine() {
       if (p.x > width + 12) p.x = -12;
       if (p.x < -12) p.x = width + 12;
 
+      const a = p.alpha * p.fade * globalAlpha;
+      if (a <= 0.005) continue;
       if (isFg && p.r > 2.6) {
-        // Soft luminous bokeh snowflake
         const g = ctx.createRadialGradient(p.x, p.y, 0.2, p.x, p.y, p.r * 1.45);
-        g.addColorStop(0, `rgba(255, 255, 255, ${p.alpha})`);
-        g.addColorStop(0.5, `rgba(186, 240, 255, ${(p.alpha * 0.55).toFixed(3)})`);
+        g.addColorStop(0, `rgba(255, 255, 255, ${a.toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(186, 240, 255, ${(a * 0.55).toFixed(3)})`);
         g.addColorStop(1, "rgba(186, 240, 255, 0)");
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -1208,8 +1406,8 @@ function createAtmosphereEngine() {
         ctx.fill();
       } else {
         ctx.fillStyle = isFg
-          ? `rgba(235, 249, 255, ${p.alpha})`
-          : `rgba(205, 232, 255, ${p.alpha})`;
+          ? `rgba(235, 249, 255, ${a.toFixed(3)})`
+          : `rgba(205, 232, 255, ${a.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
@@ -1217,12 +1415,22 @@ function createAtmosphereEngine() {
     }
   }
 
-  function stepRain(ctx, list, dt, isFg) {
+  function stepRain(ctx, list, dt, isFg, globalAlpha) {
     const slantVx = state.windScreenX * (isFg ? 150 : 95);
     ctx.lineCap = "round";
     ctx.lineWidth = isFg ? 1.5 : 1.0;
-    for (let i = 0; i < list.length; i++) {
+    for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i];
+      if (p.fadingOut) {
+        p.fade -= dt * 1.6;
+        if (p.fade <= 0.01) {
+          list.splice(i, 1);
+          continue;
+        }
+      } else if (p.fade < 1) {
+        p.fade = Math.min(1, p.fade + dt * 1.8);
+      }
+
       p.x += slantVx * dt;
       p.y += p.vy * dt;
       if (p.y > height + 24) {
@@ -1232,10 +1440,12 @@ function createAtmosphereEngine() {
       if (p.x > width + 24) p.x = -24;
       if (p.x < -24) p.x = width + 24;
 
+      const a = p.alpha * p.fade * globalAlpha;
+      if (a <= 0.005) continue;
       const dx = (slantVx / p.vy) * p.len;
       ctx.strokeStyle = isFg
-        ? `rgba(125, 211, 252, ${p.alpha})`
-        : `rgba(56, 189, 248, ${p.alpha})`;
+        ? `rgba(125, 211, 252, ${a.toFixed(3)})`
+        : `rgba(56, 189, 248, ${a.toFixed(3)})`;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(p.x + dx, p.y + p.len);
@@ -1243,11 +1453,21 @@ function createAtmosphereEngine() {
     }
   }
 
-  function stepSleet(ctx, list, dt, isFg) {
+  function stepSleet(ctx, list, dt, isFg, globalAlpha) {
     const slantVx = state.windScreenX * (isFg ? 105 : 65);
     ctx.lineCap = "round";
-    for (let i = 0; i < list.length; i++) {
+    for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i];
+      if (p.fadingOut) {
+        p.fade -= dt * 1.6;
+        if (p.fade <= 0.01) {
+          list.splice(i, 1);
+          continue;
+        }
+      } else if (p.fade < 1) {
+        p.fade = Math.min(1, p.fade + dt * 1.8);
+      }
+
       p.x += slantVx * dt;
       p.y += p.vy * dt;
       if (p.y > height + 16) {
@@ -1257,15 +1477,17 @@ function createAtmosphereEngine() {
       if (p.x > width + 16) p.x = -16;
       if (p.x < -16) p.x = width + 16;
 
+      const a = p.alpha * p.fade * globalAlpha;
+      if (a <= 0.005) continue;
       if (p.kind === "pellet") {
-        ctx.fillStyle = `rgba(255, 196, 128, ${p.alpha})`;
+        ctx.fillStyle = `rgba(255, 196, 128, ${a.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
       } else {
         const dx = (slantVx / p.vy) * p.len;
         ctx.lineWidth = isFg ? 1.4 : 1.0;
-        ctx.strokeStyle = `rgba(125, 211, 252, ${p.alpha})`;
+        ctx.strokeStyle = `rgba(125, 211, 252, ${a.toFixed(3)})`;
         ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(p.x + dx, p.y + p.len);
@@ -1277,30 +1499,60 @@ function createAtmosphereEngine() {
   function step(dt) {
     elapsed += dt;
 
+    // Smoothly interpolate wind, twilight, sun/moon glow, mist, and precip opacity!
+    const k = Math.min(1, dt * 3.5);
+    state.windSpeed += (state.targetWindSpeed - state.windSpeed) * k;
+    state.windScreenX += (state.targetWindScreenX - state.windScreenX) * k;
+    state.nightBlend += (state.targetNightBlend - state.nightBlend) * Math.min(1, dt * 2.6);
+    state.sunAlpha += (state.targetSunAlpha - state.sunAlpha) * Math.min(1, dt * 2.4);
+    state.mistAlpha += (state.targetMistAlpha - state.mistAlpha) * Math.min(1, dt * 2.2);
+
+    if (precipAlpha < targetPrecipAlpha) {
+      precipAlpha = Math.min(targetPrecipAlpha, precipAlpha + dt * precipFadeSpeed);
+    } else if (precipAlpha > targetPrecipAlpha) {
+      precipAlpha = Math.max(targetPrecipAlpha, precipAlpha - dt * precipFadeSpeed);
+    }
+
+    if (pendingPrecip && precipAlpha <= 0.04) {
+      activePrecipType = pendingPrecip.type;
+      spawnPrecipPool(pendingPrecip.type, pendingPrecip.rate, false);
+      pendingPrecip = null;
+      targetPrecipAlpha = 1;
+      precipFadeSpeed = 2.4;
+    } else if (!pendingPrecip && targetPrecipAlpha <= 0 && precipAlpha <= 0.01 && activePrecipType !== "none") {
+      activePrecipType = "none";
+      bgParticles = [];
+      fgParticles = [];
+    }
+
     bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     bgCtx.clearRect(0, 0, width, height);
     fgCtx.clearRect(0, 0, width, height);
 
-    // 1. Background sky effects (sunbeams / clouds / distant precip / storm lightning)
-    if (state.sky === "clear" || state.sky === "mostly_clear") {
-      drawSunBackdrop(bgCtx);
-      // Subtle twinkling alpine sky shimmer
-      for (let i = 0; i < bgParticles.length; i++) {
-        const g = bgParticles[i];
-        const a = 0.12 + 0.35 * (0.5 + 0.5 * Math.sin(elapsed * g.freq + g.phase));
-        bgCtx.fillStyle = `rgba(224, 247, 255, ${a.toFixed(3)})`;
-        bgCtx.beginPath();
-        bgCtx.arc(g.x, g.y, g.r, 0, Math.PI * 2);
-        bgCtx.fill();
-      }
-    } else if (state.sky === "partly_cloudy") {
-      // Soft peeking sun glow behind drifting clouds
-      const peek = bgCtx.createRadialGradient(width * 0.72, height * 0.16, 4, width * 0.72, height * 0.16, Math.min(width, height) * 0.32);
-      peek.addColorStop(0, "rgba(255, 224, 130, 0.32)");
-      peek.addColorStop(1, "rgba(255, 224, 130, 0)");
-      bgCtx.fillStyle = peek;
+    // Smooth dawn/dusk/night sky darkening veil
+    if (state.nightBlend > 0.01) {
+      const nightGrad = bgCtx.createLinearGradient(0, 0, 0, height);
+      nightGrad.addColorStop(0, `rgba(3, 7, 18, ${(state.nightBlend * 0.52).toFixed(3)})`);
+      nightGrad.addColorStop(1, `rgba(7, 14, 30, ${(state.nightBlend * 0.28).toFixed(3)})`);
+      bgCtx.fillStyle = nightGrad;
       bgCtx.fillRect(0, 0, width, height);
+    }
+
+    // 1. Background sky effects (sun/moon glow + twinkling alpine sky shimmer/stars)
+    if (state.sunAlpha > 0.01) {
+      drawSunBackdrop(bgCtx, state.sunAlpha);
+      if (state.sunAlpha > 0.55) {
+        const starAlphaMul = (state.sunAlpha - 0.55) / 0.45;
+        for (let i = 0; i < glints.length; i++) {
+          const g = glints[i];
+          const a = (0.12 + 0.35 * (0.5 + 0.5 * Math.sin(elapsed * g.freq + g.phase))) * starAlphaMul;
+          bgCtx.fillStyle = `rgba(224, 247, 255, ${a.toFixed(3)})`;
+          bgCtx.beginPath();
+          bgCtx.arc(g.x, g.y, g.r, 0, Math.PI * 2);
+          bgCtx.fill();
+        }
+      }
     }
 
     drawClouds(bgCtx, dt);
@@ -1319,21 +1571,24 @@ function createAtmosphereEngine() {
     }
 
     // 2. Precipitation layers across the full window (behind & in front of 3D terrain)
-    if (state.precipType === "snow") {
-      stepSnow(bgCtx, bgParticles, dt, false);
-      stepSnow(fgCtx, fgParticles, dt, true);
-    } else if (state.precipType === "rain") {
-      stepRain(bgCtx, bgParticles, dt, false);
-      stepRain(fgCtx, fgParticles, dt, true);
-    } else if (state.precipType === "sleet") {
-      stepSleet(bgCtx, bgParticles, dt, false);
-      stepSleet(fgCtx, fgParticles, dt, true);
-    } else if (state.sky === "fog") {
-      // Soft translucent mist veil sweeping in front of the mountain
+    if (precipAlpha > 0.01) {
+      if (activePrecipType === "snow") {
+        stepSnow(bgCtx, bgParticles, dt, false, precipAlpha);
+        stepSnow(fgCtx, fgParticles, dt, true, precipAlpha);
+      } else if (activePrecipType === "rain") {
+        stepRain(bgCtx, bgParticles, dt, false, precipAlpha);
+        stepRain(fgCtx, fgParticles, dt, true, precipAlpha);
+      } else if (activePrecipType === "sleet") {
+        stepSleet(bgCtx, bgParticles, dt, false, precipAlpha);
+        stepSleet(fgCtx, fgParticles, dt, true, precipAlpha);
+      }
+    }
+
+    if (state.mistAlpha > 0.01) {
       const mistGrad = fgCtx.createLinearGradient(0, 0, 0, height);
-      mistGrad.addColorStop(0, "rgba(203, 213, 225, 0.20)");
-      mistGrad.addColorStop(0.45, "rgba(203, 213, 225, 0.10)");
-      mistGrad.addColorStop(1, "rgba(15, 23, 42, 0.02)");
+      mistGrad.addColorStop(0, `rgba(203, 213, 225, ${(0.20 * state.mistAlpha).toFixed(3)})`);
+      mistGrad.addColorStop(0.45, `rgba(203, 213, 225, ${(0.10 * state.mistAlpha).toFixed(3)})`);
+      mistGrad.addColorStop(1, `rgba(15, 23, 42, ${(0.02 * state.mistAlpha).toFixed(3)})`);
       fgCtx.fillStyle = mistGrad;
       fgCtx.fillRect(0, 0, width, height);
     }
@@ -1421,6 +1676,7 @@ function latLonToTile(lat, lon, z) {
 
 function disposeDynamicGroup(group) {
   const cachedTexSet = new Set(Object.values(topoTextureCache));
+  if (sharedSnowSpriteTex) cachedTexSet.add(sharedSnowSpriteTex);
   while (group.children.length > 0) {
     const obj = group.children[0];
     group.remove(obj);
@@ -1506,8 +1762,10 @@ function init3DEngineIfNeeded() {
   gridHelper.position.y = -0.02;
   scene.add(gridHelper);
 
-  const dynamicGroup = new THREE.Group();
-  scene.add(dynamicGroup);
+  const terrainGroup = new THREE.Group();
+  scene.add(terrainGroup);
+  const weatherGroup = new THREE.Group();
+  scene.add(weatherGroup);
 
   const orbit = {
     theta: 0.48,
@@ -1758,6 +2016,14 @@ function init3DEngineIfNeeded() {
     }
   }
 
+  const lightingTargets = {
+    fogColor: new THREE.Color(0x0c182c),
+    fogDensity: 0.018,
+    dirIntensity: 1.15,
+    hemiIntensity: 1.0
+  };
+  const upVec = new THREE.Vector3(0, 1, 0);
+
   function animate(now) {
     requestAnimationFrame(animate);
     if (document.hidden) {
@@ -1767,23 +2033,62 @@ function init3DEngineIfNeeded() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
 
+    // Advance continuous 60fps 3D weather playback timeline (if playing)
+    if (typeof stepMapPlayback === "function") {
+      stepMapPlayback(dt);
+    }
+
     if (atmosphereFX && activeView !== "pick" && activeView !== "sources" && activeView !== "share") {
       atmosphereFX.step(dt);
     }
 
+    // Smoothly ease Three.js fog & sunlight/night lighting every frame
+    const lightLerp = Math.min(1, dt * 3.8);
+    if (scene.fog) {
+      scene.fog.color.lerp(lightingTargets.fogColor, lightLerp);
+      scene.fog.density += (lightingTargets.fogDensity - scene.fog.density) * lightLerp;
+    }
+    dirLight.intensity += (lightingTargets.dirIntensity - dirLight.intensity) * lightLerp;
+    hemiLight.intensity += (lightingTargets.hemiIntensity - hemiLight.intensity) * lightLerp;
+
+    const itemLerp = Math.min(1, dt * 4.2);
     for (let i = 0; i < animatedItems.length; i++) {
       const item = animatedItems[i];
       if (item.type === "streamer") {
+        if (item.targetSpeedFactor != null) {
+          item.speedFactor += (item.targetSpeedFactor - item.speedFactor) * itemLerp;
+        }
+        if (item.targetColor) {
+          if (item.lineMat) item.lineMat.color.lerp(item.targetColor, itemLerp);
+          if (item.dartMat) item.dartMat.color.lerp(item.targetColor, itemLerp);
+        }
         item.progress = (item.progress + dt * item.speedFactor) % 1;
         const pos = item.curve.getPointAt(item.progress);
         const tangent = item.curve.getTangentAt(item.progress).normalize();
         item.mesh.position.copy(pos);
-        item.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
+        item.mesh.quaternion.setFromUnitVectors(upVec, tangent);
       } else if (item.type === "fogDrift") {
-        item.phase += dt * 0.42;
-        item.mesh.position.x = item.originX + Math.sin(item.phase) * 0.45;
-        item.mesh.position.z = item.originZ + Math.cos(item.phase * 0.7) * 0.35;
+        if (item.material && item.targetOpacity != null) {
+          item.material.opacity += (item.targetOpacity - item.material.opacity) * Math.min(1, dt * 2.4);
+          if (item.targetColor) item.material.color.lerp(item.targetColor, itemLerp);
+          item.mesh.visible = item.material.opacity > 0.006;
+        }
+        if (item.mesh.visible) {
+          item.phase += dt * 0.42;
+          item.mesh.position.x = item.originX + Math.sin(item.phase) * 0.45;
+          item.mesh.position.z = item.originZ + Math.cos(item.phase * 0.7) * 0.35;
+        }
       } else if (item.type === "precipCloud") {
+        if (item.material && item.targetOpacity != null) {
+          item.material.opacity += (item.targetOpacity - item.material.opacity) * Math.min(1, dt * 2.6);
+          if (item.mesh) item.mesh.visible = item.material.opacity > 0.008;
+        }
+        if (item.targetFallSpeed != null) item.fallSpeed += (item.targetFallSpeed - item.fallSpeed) * itemLerp;
+        if (item.targetDriftX != null) item.driftX += (item.targetDriftX - item.driftX) * itemLerp;
+        if (item.targetDriftZ != null) item.driftZ += (item.targetDriftZ - item.driftZ) * itemLerp;
+        if (item.targetSway != null) item.sway += (item.targetSway - item.sway) * itemLerp;
+
+        if (item.mesh && !item.mesh.visible) continue;
         const posArr = item.geometry.attributes.position.array;
         const count = item.count;
         for (let k = 0; k < count; k++) {
@@ -1817,7 +2122,10 @@ function init3DEngineIfNeeded() {
     renderer,
     hemiLight,
     dirLight,
-    dynamicGroup,
+    lightingTargets,
+    terrainGroup,
+    weatherGroup,
+    weatherRig: null,
     animatedItems,
     projectedLabels,
     orbit,
@@ -2081,16 +2389,565 @@ async function buildTopoMapTexture(resortObj, demGrid, primaryLayer) {
   return { tex, sourceLabel: "RELIEF CONTOUR (OFFLINE)" };
 }
 
-async function renderMountainProfileOverlay(dataPack) {
-  // Stamp token BEFORE any async work to eliminate rapid-tab-switch race conditions!
-  const myToken = ++renderSeqId;
-  const resort = dataPack.resort;
-  init3DEngineIfNeeded();
+// Active 3D mountain stage geometry context (kept static during weather timeline playback!)
+let activeStageContext = null;
+
+// Self-contained Smooth 3D Map Weather Playback state (independent of top 8a-4p hourly strip)
+const mapPlayback = {
+  active: false,
+  playing: false,
+  dayOffset: 0,      // 0 = Today, 1 = Tomorrow
+  windowMode: "ski", // "ski" (8a-4p) | "24h" (12a-11p)
+  pos: 0,            // Continuous floating-point index (0 .. frames.length - 1)
+  frames: [],
+  endHoldSec: 0,
+  lastApplySec: 0,
+  lastStampKey: ""
+};
+
+// Persistent HUD DOM & smooth unwrapped compass needle state
+const hud3DState = {
+  resortId: null,
+  sumCompassAngle: null,
+  baseCompassAngle: null,
+  lastSumIconKey: "",
+  lastBaseIconKey: ""
+};
+
+function lerpVal(a, b, t) {
+  if (a == null) return b;
+  if (b == null) return a;
+  return a + (b - a) * t;
+}
+
+function lerpAngleDeg(a, b, t) {
+  if (a == null) return b ?? 270;
+  if (b == null) return a;
+  let diff = ((b - a + 540) % 360) - 180;
+  return (a + diff * t + 360) % 360;
+}
+
+function advanceUnwrappedAngle(prevAngle, targetDeg) {
+  if (prevAngle == null) return targetDeg;
+  const curMod = ((prevAngle % 360) + 360) % 360;
+  const diff = ((targetDeg - curMod + 540) % 360) - 180;
+  return prevAngle + diff;
+}
+
+function computeNightFactor(hourFloat) {
+  if (hourFloat < 5.2 || hourFloat >= 19.8) return 1;
+  if (hourFloat < 7.2) return 1 - (hourFloat - 5.2) / 2.0; // smooth dawn fade
+  if (hourFloat > 17.6) return (hourFloat - 17.6) / 2.2;   // smooth dusk fade
+  return 0;
+}
+
+function formatPlaybackTimeFloat(hourFloat) {
+  const totalHalfHrs = Math.round(hourFloat * 2);
+  const clamped = Math.max(0, Math.min(47, totalHalfHrs));
+  const hr = Math.floor(clamped / 2);
+  const mins = (clamped % 2) === 1 ? "30" : "00";
+  if (hr === 0) return `12:${mins} AM`;
+  if (hr < 12) return `${hr}:${mins} AM`;
+  if (hr === 12) return `12:${mins} PM`;
+  return `${hr - 12}:${mins} PM`;
+}
+
+function buildMapPlaybackFrames(dataPack, dayOffset, windowMode) {
+  if (!dataPack || !dataPack.elevData) return [];
+  const targetDate = new Date();
+  targetDate.setDate(targetDate.getDate() + (dayOffset === 1 ? 1 : 0));
+  const dateStr = getLocalDateStr(targetDate);
+  const dayTag = dayOffset === 1 ? "TOMORROW" : "TODAY";
+  const dayShort = dayOffset === 1 ? "Tmrw" : "Today";
 
   const sumPack = dataPack.elevData.summit;
   const basePack = dataPack.elevData.base;
-  const sumCur = (sumPack.rrfs || sumPack.gfs).current || sumPack.gfs.current;
-  const baseCur = (basePack.rrfs || basePack.gfs).current || basePack.gfs.current;
+  const sumH = (sumPack.rrfs && sumPack.rrfs.hourly && sumPack.rrfs.hourly.time && sumPack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
+    ? sumPack.rrfs.hourly : sumPack.gfs.hourly;
+  const baseH = (basePack.rrfs && basePack.rrfs.hourly && basePack.rrfs.hourly.time && basePack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
+    ? basePack.rrfs.hourly : basePack.gfs.hourly;
+  const gfsSumH = sumPack.gfs.hourly;
+  const gfsBaseH = basePack.gfs.hourly;
+
+  const startHr = windowMode === "24h" ? 0 : 8;
+  const endHr = windowMode === "24h" ? 23 : 16;
+
+  const extractSnap = (primaryH, fallbackH, hrKey, fallbackTempOffset = 0, otherSnap = null) => {
+    const pIdx = primaryH && primaryH.time ? primaryH.time.findIndex((t) => t && t.startsWith(hrKey)) : -1;
+    const fIdx = fallbackH && fallbackH.time ? fallbackH.time.findIndex((t) => t && t.startsWith(hrKey)) : -1;
+    const pickVal = (field, defVal) => {
+      if (pIdx >= 0 && primaryH[field] && primaryH[field][pIdx] != null) return primaryH[field][pIdx];
+      if (fIdx >= 0 && fallbackH[field] && fallbackH[field][fIdx] != null) return fallbackH[field][fIdx];
+      return defVal;
+    };
+    if (pIdx < 0 && fIdx < 0) {
+      if (!otherSnap) return null;
+      return {
+        ...otherSnap,
+        temperature_2m: otherSnap.temperature_2m + fallbackTempOffset
+      };
+    }
+    return {
+      temperature_2m: pickVal("temperature_2m", otherSnap ? otherSnap.temperature_2m + fallbackTempOffset : 28),
+      wind_speed_10m: pickVal("wind_speed_10m", 10),
+      wind_gusts_10m: pickVal("wind_gusts_10m", pickVal("wind_speed_10m", 10) + 6),
+      wind_direction_10m: pickVal("wind_direction_10m", 270),
+      weather_code: pickVal("weather_code", null),
+      snowfall: pickVal("snowfall", 0),
+      rain: pickVal("rain", 0),
+      precipitation: pickVal("precipitation", 0),
+      showers: 0,
+      cloud_cover: pickVal("cloud_cover", null)
+    };
+  };
+
+  const frames = [];
+  for (let hr = startHr; hr <= endHr; hr++) {
+    const hrKey = `${dateStr}T${String(hr).padStart(2, "0")}:`;
+    const sumCur = extractSnap(sumH, gfsSumH, hrKey, 0, null);
+    if (!sumCur) continue;
+    const baseCur = extractSnap(baseH, gfsBaseH, hrKey, 8, sumCur);
+    frames.push({
+      hour: hr,
+      shortTime: formatPlaybackTimeFloat(hr),
+      dayTag,
+      dayShort,
+      isNight: hr < 6 || hr >= 19,
+      sumCur,
+      baseCur
+    });
+  }
+  return frames;
+}
+
+function getInterpolatedPlaybackSample(pos) {
+  if (!mapPlayback.frames.length) return null;
+  const maxIdx = mapPlayback.frames.length - 1;
+  const clamped = Math.max(0, Math.min(maxIdx, pos));
+  const i0 = Math.floor(clamped);
+  const i1 = Math.min(maxIdx, i0 + 1);
+  const t = clamped - i0;
+  const f0 = mapPlayback.frames[i0];
+  const f1 = mapPlayback.frames[i1];
+  const nearest = t < 0.5 ? f0 : f1;
+  const hourFloat = lerpVal(f0.hour, f1.hour, t);
+  const nightFactor = computeNightFactor(hourFloat);
+
+  const blendCur = (a, b, nearCur) => ({
+    temperature_2m: lerpVal(a.temperature_2m, b.temperature_2m, t),
+    wind_speed_10m: lerpVal(a.wind_speed_10m, b.wind_speed_10m, t),
+    wind_gusts_10m: lerpVal(a.wind_gusts_10m, b.wind_gusts_10m, t),
+    wind_direction_10m: lerpAngleDeg(a.wind_direction_10m, b.wind_direction_10m, t),
+    weather_code: nearCur.weather_code,
+    snowfall: lerpVal(a.snowfall, b.snowfall, t),
+    rain: lerpVal(a.rain, b.rain, t),
+    precipitation: lerpVal(a.precipitation, b.precipitation, t),
+    showers: 0,
+    cloud_cover: lerpVal(a.cloud_cover, b.cloud_cover, t)
+  });
+
+  return {
+    hourFloat,
+    shortTime: formatPlaybackTimeFloat(hourFloat),
+    dayTag: f0.dayTag,
+    dayShort: f0.dayShort,
+    nightFactor,
+    isNight: nightFactor >= 0.55,
+    sumCur: blendCur(f0.sumCur, f1.sumCur, nearest.sumCur),
+    baseCur: blendCur(f0.baseCur, f1.baseCur, nearest.baseCur)
+  };
+}
+
+function stopMapPlaybackTimer() {
+  mapPlayback.playing = false;
+  mapPlayback.endHoldSec = 0;
+}
+
+function syncPlaybackControlsUI(sampleOverride = null) {
+  const playBtn = document.getElementById("playback-play-btn");
+  const d0 = document.getElementById("pb-day-0");
+  const d1 = document.getElementById("pb-day-1");
+  const wSki = document.getElementById("pb-win-ski");
+  const w24 = document.getElementById("pb-win-24h");
+  const startLbl = document.getElementById("pb-start-lbl");
+  const endLbl = document.getElementById("pb-end-lbl");
+  const slider = document.getElementById("playback-slider");
+  const readout = document.getElementById("pb-time-readout");
+  const liveBtn = document.getElementById("pb-live-btn");
+  const pill = document.getElementById("playback-status-pill");
+  const dot = document.getElementById("playback-dot");
+  const pillText = document.getElementById("playback-status-text");
+
+  if (d0) d0.classList.toggle("active", mapPlayback.dayOffset === 0);
+  if (d1) d1.classList.toggle("active", mapPlayback.dayOffset === 1);
+  if (wSki) wSki.classList.toggle("active", mapPlayback.windowMode === "ski");
+  if (w24) w24.classList.toggle("active", mapPlayback.windowMode === "24h");
+  if (startLbl) startLbl.textContent = mapPlayback.windowMode === "24h" ? "12a" : "8a";
+  if (endLbl) endLbl.textContent = mapPlayback.windowMode === "24h" ? "11p" : "4p";
+
+  const maxIdx = Math.max(0, mapPlayback.frames.length - 1);
+  if (slider) {
+    slider.min = "0";
+    slider.max = String(maxIdx);
+    slider.step = "0.05";
+    slider.value = String(Math.min(mapPlayback.pos, maxIdx).toFixed(2));
+    slider.disabled = mapPlayback.frames.length === 0;
+  }
+
+  if (playBtn) {
+    playBtn.innerHTML = mapPlayback.playing ? "&#10074;&#10074; Pause" : "&#9654; Play";
+    playBtn.classList.toggle("is-playing", mapPlayback.playing);
+  }
+
+  const sample = mapPlayback.active ? (sampleOverride || getInterpolatedPlaybackSample(mapPlayback.pos)) : null;
+  if (readout) {
+    if (sample) {
+      readout.textContent = `${sample.dayShort} ${sample.shortTime}`;
+      readout.classList.remove("is-live");
+    } else {
+      readout.innerHTML = "&#9679; LIVE";
+      readout.classList.add("is-live");
+    }
+  }
+
+  if (liveBtn) liveBtn.classList.toggle("hidden", !mapPlayback.active);
+  if (pill) {
+    pill.classList.toggle("hidden", !sample);
+    if (sample && pillText) {
+      const prefix = mapPlayback.playing ? "PLAYING" : "FORECAST";
+      const nightTag = sample.isNight ? " • NIGHT" : "";
+      pillText.textContent = `${prefix} • ${sample.dayTag} ${sample.shortTime}${nightTag}`;
+    }
+  }
+  if (dot) dot.classList.toggle("is-playing", mapPlayback.playing);
+}
+
+function ensureHudOverlayDOM(resort) {
+  const hud = document.getElementById("hud-3d-overlay");
+  if (!hud) return;
+  if (hud3DState.resortId === resort.id && document.getElementById("hud-compass-sum-g")) return;
+
+  hud3DState.resortId = resort.id;
+  hud3DState.sumCompassAngle = null;
+  hud3DState.baseCompassAngle = null;
+  hud3DState.lastSumIconKey = "";
+  hud3DState.lastBaseIconKey = "";
+
+  hud.innerHTML = `
+    <div class="hud-top-row">
+      <div class="hud-3d-card" id="hud-sum-card">
+        <div class="hud-3d-header" id="hud-sum-header"></div>
+        <div class="hud-3d-main">
+          <span class="hud-3d-temp" id="hud-sum-temp"></span>
+          <div>
+            <div class="hud-3d-wind" id="hud-sum-wind"></div>
+            <div class="hud-3d-sub" id="hud-sum-sub"></div>
+          </div>
+          <svg width="34" height="34" viewBox="-18 -18 36 36" style="overflow:visible;" id="hud-sum-icon"></svg>
+        </div>
+        <div class="hud-3d-sky" id="hud-sum-sky"></div>
+      </div>
+
+      <div class="wind-compass-widget" id="hud-compass-widget">
+        <div class="wind-compass-title">
+          <span>WIND COMPASS</span>
+          <span id="hud-compass-dir"></span>
+        </div>
+        <div class="wind-compass-dial-wrap">
+          <svg width="96" height="96" viewBox="-48 -48 96 96">
+            <circle cx="0" cy="0" r="41" fill="#070d19" stroke="#273759" stroke-width="1.5" />
+            <circle cx="0" cy="0" r="28" fill="none" stroke="#1b2944" stroke-width="1" stroke-dasharray="2 3" />
+            <text x="0" y="-31" text-anchor="middle" fill="#00e5ff" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700">N</text>
+            <text x="0" y="37" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">S</text>
+            <text x="-34" y="3" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">W</text>
+            <text x="34" y="3" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">E</text>
+            <g class="compass-needle-group" id="hud-compass-base-g">
+              <line id="hud-compass-base-line" x1="0" y1="16" x2="0" y2="-22" stroke="#00e5ff" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.7" />
+              <polygon id="hud-compass-base-poly" points="0,-26 -4.5,-17 4.5,-17" fill="#00e5ff" opacity="0.75" />
+            </g>
+            <g class="compass-needle-group" id="hud-compass-sum-g">
+              <line id="hud-compass-sum-line" x1="0" y1="18" x2="0" y2="-23" stroke="#00e5ff" stroke-width="3.2" stroke-linecap="round" />
+              <polygon id="hud-compass-sum-poly" points="0,-31 -7,-16 0,-20 7,-16" fill="#00e5ff" />
+            </g>
+            <circle cx="0" cy="0" r="3" fill="#ffffff" />
+          </svg>
+        </div>
+        <div class="wind-compass-readout" id="hud-compass-readout"></div>
+      </div>
+    </div>
+
+    <div class="hud-bottom-row">
+      <div class="hud-3d-card" id="hud-base-card">
+        <div class="hud-3d-header" id="hud-base-header"></div>
+        <div class="hud-3d-main">
+          <span class="hud-3d-temp" id="hud-base-temp"></span>
+          <div>
+            <div class="hud-3d-wind" id="hud-base-wind"></div>
+            <div class="hud-3d-sub" id="hud-base-sub"></div>
+          </div>
+          <svg width="34" height="34" viewBox="-18 -18 36 36" style="overflow:visible;" id="hud-base-icon"></svg>
+        </div>
+        <div class="hud-3d-sky" id="hud-base-sky"></div>
+      </div>
+    </div>
+  `;
+}
+
+function buildStreamlineCurve(st, dirVec, dem, minM, verticalScale) {
+  const pts = [];
+  for (let s = 0; s <= 10; s++) {
+    const t = (s / 10) - 0.5;
+    const px = st.dx + dirVec.x * t * 3.8;
+    const pz = st.dz + dirVec.z * t * 3.8;
+    const py = sampleTerrainY(px, pz, dem, minM, verticalScale) + st.alt + 0.18;
+    pts.push(new THREE.Vector3(px, py, pz));
+  }
+  return new THREE.CatmullRomCurve3(pts);
+}
+
+function createPersistentWeatherRig(resort, dem, minM, verticalScale, sumDirFrom, baseDirFrom, sumWind, baseWind, sumStyle, baseStyle) {
+  disposeDynamicGroup(scene3D.weatherGroup);
+  scene3D.animatedItems.length = 0;
+
+  function makeStationRing(coords, styleObj) {
+    const xz = latLonToSceneXZ(coords.lat, coords.lon, dem);
+    const groundY = sampleTerrainY(xz.x, xz.z, dem, minM, verticalScale);
+    const ringGeom = new THREE.RingGeometry(0.24, 0.38, 24);
+    ringGeom.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(styleObj.color),
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85
+    });
+    const ring = new THREE.Mesh(ringGeom, ringMat);
+    ring.position.set(xz.x, groundY + 0.05, xz.z);
+    scene3D.weatherGroup.add(ring);
+    return { mesh: ring, mat: ringMat, xz, groundY };
+  }
+
+  const sumRing = makeStationRing(resort.summitCoords, sumStyle);
+  const baseRing = makeStationRing(resort.baseCoords, baseStyle);
+  const sumDirVec = windFromDegTo3DDir(sumDirFrom);
+  const baseDirVec = windFromDegTo3DDir(baseDirFrom);
+
+  // 30 persistent wind streamlines + animated darts (dart progress NEVER resets during playback!)
+  const streamOffsets = [];
+  const gridSpan = 5.0;
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 6; c++) {
+      const dx = -gridSpan + (c / 5) * (gridSpan * 2) + ((r % 2) * 0.45 - 0.22);
+      const dz = -gridSpan + (r / 4) * (gridSpan * 2);
+      const estY = sampleTerrainY(dx, dz, dem, minM, verticalScale);
+      const isUpper = estY > 2.2;
+      streamOffsets.push({
+        dx, dz,
+        alt: isUpper ? 0.65 + (r % 2) * 0.22 : 0.45 + (c % 2) * 0.18,
+        isUpper
+      });
+    }
+  }
+
+  const needleGeom = new THREE.ConeGeometry(0.075, 0.30, 8);
+  const backingGeom = new THREE.ConeGeometry(0.098, 0.34, 8);
+  const darkBackMat = new THREE.MeshBasicMaterial({ color: 0x070d19, transparent: true, opacity: 0.78 });
+  const underMat = new THREE.MeshBasicMaterial({ color: 0x070d19, transparent: true, opacity: 0.52 });
+
+  const streamers = [];
+  streamOffsets.forEach((st, idx) => {
+    const dirVec = st.isUpper ? sumDirVec : baseDirVec;
+    const spd = st.isUpper ? sumWind : baseWind;
+    const colObj = new THREE.Color(st.isUpper ? sumStyle.color : baseStyle.color);
+    const curve = buildStreamlineCurve(st, dirVec, dem, minM, verticalScale);
+
+    const underMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.026, 5, false), underMat);
+    const lineMat = new THREE.MeshBasicMaterial({ color: colObj.clone(), transparent: true, opacity: 0.68 });
+    const lineMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.018, 5, false), lineMat);
+    scene3D.weatherGroup.add(underMesh);
+    scene3D.weatherGroup.add(lineMesh);
+
+    const dartGroup = new THREE.Group();
+    const backCone = new THREE.Mesh(backingGeom, darkBackMat);
+    backCone.position.y = -0.01;
+    const dartMat = new THREE.MeshBasicMaterial({ color: colObj.clone(), transparent: true, opacity: 0.96 });
+    const dart = new THREE.Mesh(needleGeom, dartMat);
+    dartGroup.add(backCone);
+    dartGroup.add(dart);
+    scene3D.weatherGroup.add(dartGroup);
+
+    const speedFactor = Math.max(0.24, Math.min(1.08, spd / 32));
+    const animItem = {
+      type: "streamer",
+      st,
+      isUpper: st.isUpper,
+      mesh: dartGroup,
+      underMesh,
+      lineMesh,
+      lineMat,
+      dartMat,
+      curve,
+      progress: (idx * 0.173) % 1,
+      speedFactor,
+      targetSpeedFactor: speedFactor,
+      targetColor: colObj.clone()
+    };
+    scene3D.animatedItems.push(animItem);
+    streamers.push(animItem);
+  });
+
+  // 8 persistent summit fog/storm puffs (individual materials so each puff fades smoothly!)
+  const fogPuffs = [];
+  for (let f = 0; f < 8; f++) {
+    const puffMat = new THREE.MeshBasicMaterial({
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false
+    });
+    const ang = (f / 8) * Math.PI * 2;
+    const rad = 1.1 + (f % 3) * 1.25;
+    const ox = sumRing.xz.x + Math.cos(ang) * rad;
+    const oz = sumRing.xz.z + Math.sin(ang) * rad;
+    const oy = sumRing.groundY + 1.05 + (f % 2) * 0.45;
+    const puffGeom = new THREE.SphereGeometry(0.95 + (f % 3) * 0.3, 12, 10);
+    puffGeom.scale(1.65, 0.42, 1.35);
+    const puff = new THREE.Mesh(puffGeom, puffMat);
+    puff.position.set(ox, oy, oz);
+    puff.visible = false;
+    scene3D.weatherGroup.add(puff);
+    const fogItem = {
+      type: "fogDrift",
+      mesh: puff,
+      material: puffMat,
+      targetOpacity: 0,
+      targetColor: new THREE.Color(0xdbeafe),
+      originX: ox,
+      originZ: oz,
+      phase: f * 1.1
+    };
+    scene3D.animatedItems.push(fogItem);
+    fogPuffs.push(fogItem);
+  }
+
+  return {
+    resortId: resort.id,
+    sumRing,
+    baseRing,
+    streamers,
+    fogPuffs,
+    lastSumDirDeg: sumDirFrom,
+    lastBaseDirDeg: baseDirFrom,
+    precipItem: null,
+    precipType: "none"
+  };
+}
+
+function update3DPrecipLayer(rig, sumWx, sumWind, sumDirVec, smooth) {
+  const newType = (sumWx.precipType && sumWx.precipType !== "none") ? sumWx.precipType : "none";
+  const isSnow = newType === "snow";
+  const isSleet = newType === "sleet";
+  const windFactor = Math.max(0.5, sumWind / 18);
+
+  if (newType === "none") {
+    if (rig.precipItem) {
+      rig.precipItem.targetOpacity = 0;
+      if (!smooth && rig.precipItem.material) {
+        rig.precipItem.material.opacity = 0;
+        if (rig.precipItem.mesh) rig.precipItem.mesh.visible = false;
+      }
+    }
+    return;
+  }
+
+  const targetOpacity = isSnow
+    ? (sumWx.rate === "HEAVY" ? 0.90 : sumWx.rate === "MOD" ? 0.72 : 0.48)
+    : (sumWx.rate === "HEAVY" ? 0.78 : 0.56);
+  const targetFallSpeed = isSnow ? (sumWx.rate === "HEAVY" ? 1.85 : 1.25) : 5.4;
+  const targetDriftX = sumDirVec.x * windFactor * (isSnow ? 1.5 : 2.2);
+  const targetDriftZ = sumDirVec.z * windFactor * (isSnow ? 1.5 : 2.2);
+  const targetSway = isSnow ? 0.55 : 0.08;
+  const targetSize = isSnow ? (sumWx.rate === "HEAVY" ? 0.34 : 0.26) : 0.16;
+
+  // Same precip type -> keep every 3D particle in place and smoothly adjust speed/opacity/size!
+  if (rig.precipItem && rig.precipType === newType) {
+    rig.precipItem.targetOpacity = targetOpacity;
+    rig.precipItem.targetFallSpeed = targetFallSpeed;
+    rig.precipItem.targetDriftX = targetDriftX;
+    rig.precipItem.targetDriftZ = targetDriftZ;
+    rig.precipItem.targetSway = targetSway;
+    rig.precipItem.material.size = targetSize;
+    if (!smooth) {
+      rig.precipItem.material.opacity = targetOpacity;
+      rig.precipItem.fallSpeed = targetFallSpeed;
+      rig.precipItem.driftX = targetDriftX;
+      rig.precipItem.driftZ = targetDriftZ;
+      rig.precipItem.sway = targetSway;
+      rig.precipItem.mesh.visible = true;
+    }
+    return;
+  }
+
+  // Different precip type (or first precip): dispose old points safely (never disposing sharedSnowSpriteTex)
+  if (rig.precipItem) {
+    const oldIdx = scene3D.animatedItems.indexOf(rig.precipItem);
+    if (oldIdx >= 0) scene3D.animatedItems.splice(oldIdx, 1);
+    if (rig.precipItem.mesh) scene3D.weatherGroup.remove(rig.precipItem.mesh);
+    if (rig.precipItem.geometry) rig.precipItem.geometry.dispose();
+    if (rig.precipItem.material) rig.precipItem.material.dispose();
+    rig.precipItem = null;
+  }
+
+  const count = isSnow ? 380 : 240;
+  const positions = new Float32Array(count * 3);
+  for (let k = 0; k < count; k++) {
+    positions[k * 3]     = (Math.random() - 0.5) * 18;
+    positions[k * 3 + 1] = Math.random() * 9.5 + 0.2;
+    positions[k * 3 + 2] = (Math.random() - 0.5) * 18;
+  }
+  const pGeom = new THREE.BufferGeometry();
+  pGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+
+  const pMat = new THREE.PointsMaterial({
+    color: isSnow ? 0xe8f9ff : isSleet ? 0xffb366 : 0x56ccf2,
+    map: isSnow ? getSnowSpriteTexture() : null,
+    size: targetSize,
+    transparent: true,
+    opacity: smooth ? 0 : targetOpacity,
+    depthWrite: false
+  });
+  const points = new THREE.Points(pGeom, pMat);
+  scene3D.weatherGroup.add(points);
+
+  const precipItem = {
+    type: "precipCloud",
+    mesh: points,
+    geometry: pGeom,
+    material: pMat,
+    count,
+    fallSpeed: targetFallSpeed,
+    targetFallSpeed,
+    driftX: targetDriftX,
+    targetDriftX,
+    driftZ: targetDriftZ,
+    targetDriftZ,
+    sway: targetSway,
+    targetSway,
+    targetOpacity
+  };
+  scene3D.animatedItems.push(precipItem);
+  rig.precipItem = precipItem;
+  rig.precipType = newType;
+}
+
+// Updates ONLY dynamic 3D weather layers smoothly (preserves clouds, 2D/3D particles, dart progress & camera!)
+function apply3DWeatherState(sumCur, baseCur, opts = {}) {
+  if (!activeStageContext || !scene3D) return;
+  const { resort, dem, minM, verticalScale } = activeStageContext;
+  const isPlayback = !!opts.isPlayback;
+  const smooth = !!opts.smooth;
+  const nightFactor = opts.nightFactor != null
+    ? Math.max(0, Math.min(1, Number(opts.nightFactor) || 0))
+    : (opts.isNight ? 1 : 0);
 
   const sumTemp = Math.round(sumCur.temperature_2m);
   const sumWind = Math.round(sumCur.wind_speed_10m);
@@ -2108,14 +2965,353 @@ async function renderMountainProfileOverlay(dataPack) {
   const baseBlowToDeg = (baseDirFrom + 180) % 360;
   const baseStyle = getWindIntensityStyle(baseWind, baseGust);
 
-  const overrideWx = weatherFxOverride !== "auto" ? getPreviewWeatherState(weatherFxOverride) : null;
+  const overrideWx = (!isPlayback && weatherFxOverride !== "auto") ? getPreviewWeatherState(weatherFxOverride) : null;
   const sumWx = overrideWx || classifyWeatherState(sumCur);
   const baseWx = overrideWx || classifyWeatherState(baseCur);
 
-  // Configure full-viewport atmospheric backdrop, clouds, sunbeams, snowfall/rain/fog!
   if (atmosphereFX) {
-    atmosphereFX.configure(sumWx, sumWind, sumDirFrom);
+    atmosphereFX.configure(sumWx, sumWind, sumDirFrom, nightFactor, smooth);
   }
+
+  // 1. Non-destructive HUD & smoothly rotating Wind Compass update
+  ensureHudOverlayDOM(resort);
+  const sumToCompass = degToCompass(sumBlowToDeg);
+  const baseToCompass = degToCompass(baseBlowToDeg);
+  const fcstTag = isPlayback ? ` <span style="color:var(--gold);">&bull; FCST</span>` : "";
+
+  const sumCard = document.getElementById("hud-sum-card");
+  if (sumCard) sumCard.style.setProperty("--hud-color", sumStyle.color);
+  const sumHdr = document.getElementById("hud-sum-header");
+  if (sumHdr) sumHdr.innerHTML = `SUMMIT (${resort.elevations[0].feet.toLocaleString()}') &bull; ${sumStyle.label}${fcstTag}`;
+  const sumTempEl = document.getElementById("hud-sum-temp");
+  if (sumTempEl) sumTempEl.textContent = `${sumTemp}°F`;
+  const sumWindEl = document.getElementById("hud-sum-wind");
+  if (sumWindEl) sumWindEl.textContent = `${sumCompass} ${sumWind} MPH (G ${sumGust})`;
+  const sumSubEl = document.getElementById("hud-sum-sub");
+  if (sumSubEl) sumSubEl.textContent = `BLOWING TO ${sumBlowToDeg}° (${sumToCompass})`;
+  const sumIconKey = `${sumWx.sky}_${sumWx.precipType}_${sumWx.rate}`;
+  if (sumIconKey !== hud3DState.lastSumIconKey) {
+    hud3DState.lastSumIconKey = sumIconKey;
+    const sumIconEl = document.getElementById("hud-sum-icon");
+    if (sumIconEl) sumIconEl.innerHTML = renderSkyIconSvg(sumWx, 0, 0, 0.95);
+  }
+  const sumSkyEl = document.getElementById("hud-sum-sky");
+  if (sumSkyEl) {
+    sumSkyEl.style.background = `${sumWx.color}22`;
+    sumSkyEl.style.color = sumWx.color;
+    sumSkyEl.textContent = `SKY / PRECIP: ${sumWx.label}`;
+  }
+
+  const baseCard = document.getElementById("hud-base-card");
+  if (baseCard) baseCard.style.setProperty("--hud-color", baseStyle.color);
+  const baseHdr = document.getElementById("hud-base-header");
+  if (baseHdr) baseHdr.innerHTML = `BASE (${resort.elevations[2].feet.toLocaleString()}') &bull; ${baseStyle.label}${fcstTag}`;
+  const baseTempEl = document.getElementById("hud-base-temp");
+  if (baseTempEl) baseTempEl.textContent = `${baseTemp}°F`;
+  const baseWindEl = document.getElementById("hud-base-wind");
+  if (baseWindEl) baseWindEl.textContent = `${baseCompass} ${baseWind} MPH (G ${baseGust})`;
+  const baseSubEl = document.getElementById("hud-base-sub");
+  if (baseSubEl) baseSubEl.textContent = `BLOWING TO ${baseBlowToDeg}° (${baseToCompass})`;
+  const baseIconKey = `${baseWx.sky}_${baseWx.precipType}_${baseWx.rate}`;
+  if (baseIconKey !== hud3DState.lastBaseIconKey) {
+    hud3DState.lastBaseIconKey = baseIconKey;
+    const baseIconEl = document.getElementById("hud-base-icon");
+    if (baseIconEl) baseIconEl.innerHTML = renderSkyIconSvg(baseWx, 0, 0, 0.95);
+  }
+  const baseSkyEl = document.getElementById("hud-base-sky");
+  if (baseSkyEl) {
+    baseSkyEl.style.background = `${baseWx.color}22`;
+    baseSkyEl.style.color = baseWx.color;
+    baseSkyEl.textContent = `SKY / PRECIP: ${baseWx.label}`;
+  }
+
+  // Smooth shortest-arc Wind Compass arrow rotation (never snaps across North!)
+  hud3DState.sumCompassAngle = advanceUnwrappedAngle(hud3DState.sumCompassAngle, sumBlowToDeg);
+  hud3DState.baseCompassAngle = advanceUnwrappedAngle(hud3DState.baseCompassAngle, baseBlowToDeg);
+
+  const compWidget = document.getElementById("hud-compass-widget");
+  if (compWidget) compWidget.style.borderColor = sumStyle.color;
+  const compDir = document.getElementById("hud-compass-dir");
+  if (compDir) {
+    compDir.style.color = sumStyle.color;
+    compDir.textContent = sumToCompass;
+  }
+  const sumG = document.getElementById("hud-compass-sum-g");
+  if (sumG) sumG.style.transform = `rotate(${hud3DState.sumCompassAngle.toFixed(1)}deg)`;
+  const baseG = document.getElementById("hud-compass-base-g");
+  if (baseG) baseG.style.transform = `rotate(${hud3DState.baseCompassAngle.toFixed(1)}deg)`;
+  const sumLine = document.getElementById("hud-compass-sum-line");
+  const sumPoly = document.getElementById("hud-compass-sum-poly");
+  if (sumLine) sumLine.setAttribute("stroke", sumStyle.color);
+  if (sumPoly) sumPoly.setAttribute("fill", sumStyle.color);
+  const baseLine = document.getElementById("hud-compass-base-line");
+  const basePoly = document.getElementById("hud-compass-base-poly");
+  if (baseLine) baseLine.setAttribute("stroke", baseStyle.color);
+  if (basePoly) basePoly.setAttribute("fill", baseStyle.color);
+  const compRead = document.getElementById("hud-compass-readout");
+  if (compRead) {
+    compRead.innerHTML = `
+      <div><strong style="color:${sumStyle.color};">SUMMIT:</strong> ${sumWind} mph (G ${sumGust}) &rarr; ${sumToCompass}</div>
+      <div><strong style="color:${baseStyle.color};">BASE:</strong> ${baseWind} mph (G ${baseGust}) &rarr; ${baseToCompass}</div>
+    `;
+  }
+
+  // 2. Smooth Three.js lighting & fog targets (blended continuously with nightFactor)
+  let dayFogHex = 0x0d1729, dayFogDensity = 0.019, dayDir = 1.05, dayHemi = 1.0;
+  if (sumWx.sky === "fog") {
+    dayFogHex = 0x283649; dayFogDensity = 0.032; dayDir = 0.75; dayHemi = 0.95;
+  } else if (sumWx.sky === "clear" || sumWx.sky === "mostly_clear") {
+    dayFogHex = 0x0d213f; dayFogDensity = 0.012; dayDir = 1.35; dayHemi = 1.05;
+  } else if (sumWx.precipType === "snow") {
+    dayFogHex = 0x162944; dayFogDensity = 0.022; dayDir = 1.05; dayHemi = 1.0;
+  }
+  const nightFogCol = new THREE.Color(sumWx.sky === "fog" ? 0x111a2c : 0x060b18);
+  const targetFogCol = new THREE.Color(dayFogHex).lerp(nightFogCol, nightFactor);
+  const targetFogDensity = lerpVal(dayFogDensity, sumWx.sky === "fog" ? 0.032 : 0.021, nightFactor);
+  const targetDir = lerpVal(dayDir, 0.55, nightFactor);
+  const targetHemi = lerpVal(dayHemi, 0.62, nightFactor);
+
+  if (scene3D.lightingTargets) {
+    scene3D.lightingTargets.fogColor.copy(targetFogCol);
+    scene3D.lightingTargets.fogDensity = targetFogDensity;
+    scene3D.lightingTargets.dirIntensity = targetDir;
+    scene3D.lightingTargets.hemiIntensity = targetHemi;
+  }
+  if (!smooth) {
+    scene3D.scene.fog = new THREE.FogExp2(targetFogCol.getHex(), targetFogDensity);
+    scene3D.dirLight.intensity = targetDir;
+    if (scene3D.hemiLight) scene3D.hemiLight.intensity = targetHemi;
+  }
+
+  // 3. Persistent 3D weather rig (zero dart teleporting, smooth 3D precip/fog fades!)
+  const sumDirVec = windFromDegTo3DDir(sumDirFrom);
+  const baseDirVec = windFromDegTo3DDir(baseDirFrom);
+  if (!smooth || !scene3D.weatherRig || scene3D.weatherRig.resortId !== resort.id) {
+    scene3D.weatherRig = createPersistentWeatherRig(
+      resort, dem, minM, verticalScale,
+      sumDirFrom, baseDirFrom, sumWind, baseWind, sumStyle, baseStyle
+    );
+  } else {
+    const rig = scene3D.weatherRig;
+    const sumCol = new THREE.Color(sumStyle.color);
+    const baseCol = new THREE.Color(baseStyle.color);
+    rig.sumRing.mat.color.copy(sumCol);
+    rig.baseRing.mat.color.copy(baseCol);
+
+    const sumDelta = Math.abs(((sumDirFrom - rig.lastSumDirDeg + 540) % 360) - 180);
+    const baseDelta = Math.abs(((baseDirFrom - rig.lastBaseDirDeg + 540) % 360) - 180);
+    const rebuildSum = sumDelta >= 2.5;
+    const rebuildBase = baseDelta >= 2.5;
+    if (rebuildSum) rig.lastSumDirDeg = sumDirFrom;
+    if (rebuildBase) rig.lastBaseDirDeg = baseDirFrom;
+
+    for (let i = 0; i < rig.streamers.length; i++) {
+      const s = rig.streamers[i];
+      const spd = s.isUpper ? sumWind : baseWind;
+      s.targetSpeedFactor = Math.max(0.24, Math.min(1.08, spd / 32));
+      s.targetColor.copy(s.isUpper ? sumCol : baseCol);
+
+      if ((s.isUpper && rebuildSum) || (!s.isUpper && rebuildBase)) {
+        const newCurve = buildStreamlineCurve(s.st, s.isUpper ? sumDirVec : baseDirVec, dem, minM, verticalScale);
+        s.curve = newCurve;
+        const oldUnder = s.underMesh.geometry;
+        const oldLine = s.lineMesh.geometry;
+        s.underMesh.geometry = new THREE.TubeGeometry(newCurve, 18, 0.026, 5, false);
+        s.lineMesh.geometry = new THREE.TubeGeometry(newCurve, 18, 0.018, 5, false);
+        if (oldUnder) oldUnder.dispose();
+        if (oldLine) oldLine.dispose();
+      }
+    }
+  }
+
+  // Update 3D volumetric precip & summit fog puffs smoothly
+  const rig = scene3D.weatherRig;
+  update3DPrecipLayer(rig, sumWx, sumWind, sumDirVec, smooth);
+
+  const showFog = sumWx.sky === "fog" || sumWx.sky === "storm";
+  const fogTargetOpacity = sumWx.sky === "fog" ? 0.24 : sumWx.sky === "storm" ? 0.20 : 0;
+  const fogTargetColor = new THREE.Color(sumWx.sky === "fog" ? 0xdbeafe : 0x64748b);
+  for (let f = 0; f < rig.fogPuffs.length; f++) {
+    const fp = rig.fogPuffs[f];
+    fp.targetOpacity = (showFog && (sumWx.sky === "fog" || f < 5)) ? fogTargetOpacity : 0;
+    fp.targetColor.copy(fogTargetColor);
+    if (!smooth) {
+      fp.material.opacity = fp.targetOpacity;
+      fp.material.color.copy(fogTargetColor);
+      fp.mesh.visible = fp.targetOpacity > 0.006;
+    }
+  }
+}
+
+function renderActivePlaybackFrame(smooth = true) {
+  if (!activeStageContext || !mapPlayback.frames.length) return;
+  const maxIdx = mapPlayback.frames.length - 1;
+  mapPlayback.pos = Math.max(0, Math.min(maxIdx, mapPlayback.pos));
+  const sample = getInterpolatedPlaybackSample(mapPlayback.pos);
+  if (!sample) return;
+  apply3DWeatherState(sample.sumCur, sample.baseCur, {
+    isPlayback: true,
+    isPlaying: mapPlayback.playing,
+    isNight: sample.isNight,
+    nightFactor: sample.nightFactor,
+    smooth
+  });
+  syncPlaybackControlsUI(sample);
+}
+
+// Called every frame from Three.js requestAnimationFrame loop for buttery 60fps time-lapse!
+function stepMapPlayback(dt) {
+  if (!mapPlayback.playing || !activeStageContext || !mapPlayback.frames.length) return;
+  if (!["cannon", "waterville", "bretton"].includes(activeView)) return;
+
+  const maxIdx = mapPlayback.frames.length - 1;
+  if (maxIdx <= 0) return;
+
+  const hrsPerSec = mapPlayback.windowMode === "24h" ? 1.05 : 0.65;
+  if (mapPlayback.pos >= maxIdx) {
+    mapPlayback.endHoldSec += dt;
+    if (mapPlayback.endHoldSec >= 0.85) {
+      mapPlayback.endHoldSec = 0;
+      mapPlayback.pos = 0;
+      mapPlayback.lastApplySec = 0;
+      renderActivePlaybackFrame(true);
+    }
+    return;
+  }
+
+  mapPlayback.pos = Math.min(maxIdx, mapPlayback.pos + dt * hrsPerSec);
+
+  // Smoothly glide slider thumb at 60fps
+  const slider = document.getElementById("playback-slider");
+  if (slider) slider.value = mapPlayback.pos.toFixed(2);
+
+  // Apply interpolated weather state ~12x/sec (or immediately when displayed time changes)
+  mapPlayback.lastApplySec += dt;
+  const sample = getInterpolatedPlaybackSample(mapPlayback.pos);
+  const stampKey = sample ? `${sample.dayTag}_${sample.shortTime}` : "";
+  if (mapPlayback.lastApplySec >= 0.085 || stampKey !== mapPlayback.lastStampKey || mapPlayback.pos >= maxIdx) {
+    mapPlayback.lastApplySec = 0;
+    mapPlayback.lastStampKey = stampKey;
+    renderActivePlaybackFrame(true);
+  }
+}
+
+function toggleMapPlayback() {
+  if (!activeStageContext) return;
+  if (!mapPlayback.frames.length) {
+    mapPlayback.frames = buildMapPlaybackFrames(activeStageContext.dataPack, mapPlayback.dayOffset, mapPlayback.windowMode);
+  }
+  if (!mapPlayback.frames.length) return;
+
+  if (mapPlayback.playing) {
+    stopMapPlaybackTimer();
+    syncPlaybackControlsUI();
+    return;
+  }
+
+  if (!mapPlayback.active) {
+    mapPlayback.active = true;
+    mapPlayback.pos = 0;
+  } else if (mapPlayback.pos >= mapPlayback.frames.length - 1) {
+    mapPlayback.pos = 0;
+  }
+  mapPlayback.playing = true;
+  mapPlayback.endHoldSec = 0;
+  mapPlayback.lastApplySec = 0;
+  renderActivePlaybackFrame(true);
+  trackEvent("map_playback_started", {
+    resort: activeStageContext.resort.id,
+    day: mapPlayback.dayOffset === 1 ? "tomorrow" : "today",
+    window: mapPlayback.windowMode
+  });
+}
+
+function onPlaybackScrub(val) {
+  if (!activeStageContext) return;
+  stopMapPlaybackTimer();
+  if (!mapPlayback.frames.length) {
+    mapPlayback.frames = buildMapPlaybackFrames(activeStageContext.dataPack, mapPlayback.dayOffset, mapPlayback.windowMode);
+  }
+  if (!mapPlayback.frames.length) return;
+  mapPlayback.active = true;
+  const parsed = parseFloat(val);
+  mapPlayback.pos = Math.max(0, Math.min(mapPlayback.frames.length - 1, isNaN(parsed) ? 0 : parsed));
+  renderActivePlaybackFrame(true);
+}
+
+function setPlaybackDay(offset) {
+  const newDay = offset === 1 ? 1 : 0;
+  mapPlayback.dayOffset = newDay;
+  if (!activeStageContext) {
+    syncPlaybackControlsUI();
+    return;
+  }
+  const prevSample = mapPlayback.active ? getInterpolatedPlaybackSample(mapPlayback.pos) : null;
+  const prevHour = prevSample ? Math.round(prevSample.hourFloat) : null;
+  mapPlayback.frames = buildMapPlaybackFrames(activeStageContext.dataPack, mapPlayback.dayOffset, mapPlayback.windowMode);
+
+  if (mapPlayback.active || newDay === 1) {
+    mapPlayback.active = true;
+    const matchIdx = prevHour != null ? mapPlayback.frames.findIndex((f) => f.hour === prevHour) : -1;
+    mapPlayback.pos = matchIdx >= 0 ? matchIdx : 0;
+    mapPlayback.endHoldSec = 0;
+    renderActivePlaybackFrame(true);
+  } else {
+    mapPlayback.pos = 0;
+    syncPlaybackControlsUI();
+  }
+}
+
+function setPlaybackWindow(mode) {
+  const newMode = mode === "24h" ? "24h" : "ski";
+  const prevSample = mapPlayback.active ? getInterpolatedPlaybackSample(mapPlayback.pos) : null;
+  const prevHour = prevSample ? Math.round(prevSample.hourFloat) : null;
+
+  mapPlayback.windowMode = newMode;
+  if (!activeStageContext) {
+    syncPlaybackControlsUI();
+    return;
+  }
+  mapPlayback.frames = buildMapPlaybackFrames(activeStageContext.dataPack, mapPlayback.dayOffset, mapPlayback.windowMode);
+
+  if (mapPlayback.active) {
+    const matchIdx = prevHour != null ? mapPlayback.frames.findIndex((f) => f.hour === prevHour) : -1;
+    mapPlayback.pos = matchIdx >= 0 ? matchIdx : 0;
+    mapPlayback.endHoldSec = 0;
+    renderActivePlaybackFrame(true);
+  } else {
+    mapPlayback.pos = 0;
+    syncPlaybackControlsUI();
+  }
+}
+
+function resetMapPlaybackToLive(skipRender = false) {
+  stopMapPlaybackTimer();
+  mapPlayback.active = false;
+  mapPlayback.pos = 0;
+  if (!skipRender && activeStageContext) {
+    const sumPack = activeStageContext.dataPack.elevData.summit;
+    const basePack = activeStageContext.dataPack.elevData.base;
+    const sumCur = (sumPack.rrfs || sumPack.gfs).current || sumPack.gfs.current;
+    const baseCur = (basePack.rrfs || basePack.gfs).current || basePack.gfs.current;
+    apply3DWeatherState(sumCur, baseCur, { isPlayback: false, isPlaying: false, isNight: false, nightFactor: 0, smooth: true });
+  }
+  syncPlaybackControlsUI();
+}
+
+async function renderMountainProfileOverlay(dataPack) {
+  // Stamp token BEFORE any async work to eliminate rapid-tab-switch race conditions!
+  const myToken = ++renderSeqId;
+  const resort = dataPack.resort;
+  stopMapPlaybackTimer();
+  mapPlayback.active = false;
+  mapPlayback.pos = 0;
+  init3DEngineIfNeeded();
+
+  const sumPack = dataPack.elevData.summit;
+  const basePack = dataPack.elevData.base;
+  const sumCur = (sumPack.rrfs || sumPack.gfs).current || sumPack.gfs.current;
+  const baseCur = (basePack.rrfs || basePack.gfs).current || basePack.gfs.current;
 
   const linksHtml = (resort.reportLinks || [{ label: "OFFICIAL TRAIL MAP", url: resort.trailMapUrl }])
     .map((lnk) => `<a href="${lnk.url}" target="_blank" rel="noopener" class="resort-ext-link" onclick="trackEvent('report_link_clicked',{resort:'${resort.id}',label:'${lnk.label}'})">${lnk.label} &#8599;</a>`)
@@ -2123,95 +3319,13 @@ async function renderMountainProfileOverlay(dataPack) {
   document.getElementById("stage-aspect-badge").innerHTML =
     `<span class="resort-report-links"><span style="color:#e2e8f0;">${resort.name.toUpperCase()}</span> ${linksHtml}</span>`;
 
-  const sumToCompass = degToCompass(sumBlowToDeg);
-  const baseToCompass = degToCompass(baseBlowToDeg);
-
-  document.getElementById("hud-3d-overlay").innerHTML = `
-    <div class="hud-top-row">
-      <div class="hud-3d-card" style="--hud-color:${sumStyle.color}">
-        <div class="hud-3d-header">SUMMIT (${resort.elevations[0].feet.toLocaleString()}') &bull; ${sumStyle.label}</div>
-        <div class="hud-3d-main">
-          <span class="hud-3d-temp">${sumTemp}°F</span>
-          <div>
-            <div class="hud-3d-wind">${sumCompass} ${sumWind} MPH (G ${sumGust})</div>
-            <div class="hud-3d-sub">BLOWING TO ${sumBlowToDeg}° (${sumToCompass})</div>
-          </div>
-          <svg width="34" height="34" viewBox="-18 -18 36 36" style="overflow:visible;">${renderSkyIconSvg(sumWx, 0, 0, 0.95)}</svg>
-        </div>
-        <div class="hud-3d-sky" style="background:${sumWx.color}22; color:${sumWx.color};">
-          SKY / PRECIP: ${sumWx.label}
-        </div>
-      </div>
-
-      <div class="wind-compass-widget" style="border-color:${sumStyle.color};">
-        <div class="wind-compass-title">
-          <span>WIND COMPASS</span>
-          <span style="color:${sumStyle.color};">${sumToCompass}</span>
-        </div>
-        <div class="wind-compass-dial-wrap">
-          <svg width="96" height="96" viewBox="-48 -48 96 96">
-            <circle cx="0" cy="0" r="41" fill="#070d19" stroke="#273759" stroke-width="1.5" />
-            <circle cx="0" cy="0" r="28" fill="none" stroke="#1b2944" stroke-width="1" stroke-dasharray="2 3" />
-            <text x="0" y="-31" text-anchor="middle" fill="#00e5ff" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="700">N</text>
-            <text x="0" y="37" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">S</text>
-            <text x="-34" y="3" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">W</text>
-            <text x="34" y="3" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">E</text>
-            <g transform="rotate(${baseBlowToDeg})">
-              <line x1="0" y1="16" x2="0" y2="-22" stroke="${baseStyle.color}" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.7" />
-              <polygon points="0,-26 -4.5,-17 4.5,-17" fill="${baseStyle.color}" opacity="0.75" />
-            </g>
-            <g transform="rotate(${sumBlowToDeg})">
-              <line x1="0" y1="18" x2="0" y2="-23" stroke="${sumStyle.color}" stroke-width="3.2" stroke-linecap="round" />
-              <polygon points="0,-31 -7,-16 0,-20 7,-16" fill="${sumStyle.color}" />
-            </g>
-            <circle cx="0" cy="0" r="3" fill="#ffffff" />
-          </svg>
-        </div>
-        <div class="wind-compass-readout">
-          <div><strong style="color:${sumStyle.color};">SUMMIT:</strong> ${sumWind} mph (G ${sumGust}) &rarr; ${sumToCompass}</div>
-          <div><strong style="color:${baseStyle.color};">BASE:</strong> ${baseWind} mph (G ${baseGust}) &rarr; ${baseToCompass}</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="hud-bottom-row">
-      <div class="hud-3d-card" style="--hud-color:${baseStyle.color}">
-        <div class="hud-3d-header">BASE (${resort.elevations[2].feet.toLocaleString()}') &bull; ${baseStyle.label}</div>
-        <div class="hud-3d-main">
-          <span class="hud-3d-temp">${baseTemp}°F</span>
-          <div>
-            <div class="hud-3d-wind">${baseCompass} ${baseWind} MPH (G ${baseGust})</div>
-            <div class="hud-3d-sub">BLOWING TO ${baseBlowToDeg}° (${baseToCompass})</div>
-          </div>
-          <svg width="34" height="34" viewBox="-18 -18 36 36" style="overflow:visible;">${renderSkyIconSvg(baseWx, 0, 0, 0.95)}</svg>
-        </div>
-        <div class="hud-3d-sky" style="background:${baseWx.color}22; color:${baseWx.color};">
-          SKY / PRECIP: ${baseWx.label}
-        </div>
-      </div>
-    </div>
-  `;
-
   const dem = await fetchResortDEM(resort);
   if (myToken !== renderSeqId || !scene3D) return;
 
-  // Adapt Three.js fog & sunlight to match live sky state
-  if (sumWx.sky === "fog") {
-    scene3D.scene.fog = new THREE.FogExp2(0x283649, 0.032);
-    scene3D.dirLight.intensity = 0.75;
-  } else if (sumWx.sky === "clear" || sumWx.sky === "mostly_clear") {
-    scene3D.scene.fog = new THREE.FogExp2(0x0d213f, 0.012);
-    scene3D.dirLight.intensity = 1.35;
-  } else if (sumWx.precipType === "snow") {
-    scene3D.scene.fog = new THREE.FogExp2(0x162944, 0.022);
-    scene3D.dirLight.intensity = 1.05;
-  } else {
-    scene3D.scene.fog = new THREE.FogExp2(0x0d1729, 0.019);
-    scene3D.dirLight.intensity = 1.05;
-  }
-
   // Properly dispose previous geometries & materials (prevents mobile WebGL leaks!)
-  disposeDynamicGroup(scene3D.dynamicGroup);
+  disposeDynamicGroup(scene3D.terrainGroup);
+  disposeDynamicGroup(scene3D.weatherGroup);
+  scene3D.weatherRig = null;
   scene3D.animatedItems.length = 0;
   scene3D.projectedLabels.length = 0;
   const labelsLayer = document.getElementById("labels-3d-layer");
@@ -2233,7 +3347,9 @@ async function renderMountainProfileOverlay(dataPack) {
   const reliefM = Math.max(150, maxM - minM);
   const verticalScale = 4.6 / reliefM;
 
-  // 1. Build 3D Terrain Mesh
+  activeStageContext = { dataPack, resort, dem, minM, verticalScale };
+
+  // 1. Build 3D Terrain Mesh into static terrainGroup
   const geom = new THREE.PlaneGeometry(worldSize, worldSize, dem.gridN - 1, dem.gridN - 1);
   geom.rotateX(-Math.PI / 2);
   const posAttr = geom.attributes.position;
@@ -2263,7 +3379,7 @@ async function renderMountainProfileOverlay(dataPack) {
     metalness: 0.08
   });
   const terrainMesh = new THREE.Mesh(geom, initialReliefMat);
-  scene3D.dynamicGroup.add(terrainMesh);
+  scene3D.terrainGroup.add(terrainMesh);
 
   // Subtle wireframe contour overlay (declared BEFORE async texture swap!)
   const wireMat = new THREE.MeshBasicMaterial({
@@ -2274,7 +3390,7 @@ async function renderMountainProfileOverlay(dataPack) {
   });
   const wireMesh = new THREE.Mesh(geom, wireMat);
   wireMesh.position.y = 0.015;
-  scene3D.dynamicGroup.add(wireMesh);
+  scene3D.terrainGroup.add(wireMesh);
 
   const statusEl = document.getElementById("dem-source-status");
   const requestedLabel = activeTopoLayer === "usgs" ? "USGS TOPO" : "OPENTOPOMAP";
@@ -2296,156 +3412,9 @@ async function renderMountainProfileOverlay(dataPack) {
     new THREE.Vector3(0, 0.15, worldSize / 2 + 0.9),
     1.8, 0x00e5ff, 0.55, 0.38
   );
-  scene3D.dynamicGroup.add(northArrow);
+  scene3D.terrainGroup.add(northArrow);
 
-  // 3. Summit & Base Ground Rings
-  function addStationRing(coords, windDirFrom, styleObj) {
-    const xz = latLonToSceneXZ(coords.lat, coords.lon, dem);
-    const groundY = sampleTerrainY(xz.x, xz.z, dem, minM, verticalScale);
-    const colorHex = new THREE.Color(styleObj.color).getHex();
-    const ringGeom = new THREE.RingGeometry(0.24, 0.38, 24);
-    ringGeom.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
-    const ring = new THREE.Mesh(ringGeom, ringMat);
-    ring.position.set(xz.x, groundY + 0.05, xz.z);
-    scene3D.dynamicGroup.add(ring);
-    return { xz, groundY, windDirVec: windFromDegTo3DDir(windDirFrom) };
-  }
-
-  const sumNode = addStationRing(resort.summitCoords, sumDirFrom, sumStyle);
-  const baseNode = addStationRing(resort.baseCoords, baseDirFrom, baseStyle);
-
-  // 4. 3D Wind Streamlines sweeping across the mountain
-  const streamOffsets = [];
-  const gridSpan = 5.0;
-  for (let r = 0; r < 5; r++) {
-    for (let c = 0; c < 6; c++) {
-      const dx = -gridSpan + (c / 5) * (gridSpan * 2) + ((r % 2) * 0.45 - 0.22);
-      const dz = -gridSpan + (r / 4) * (gridSpan * 2);
-      const estY = sampleTerrainY(dx, dz, dem, minM, verticalScale);
-      const isUpper = estY > 2.2;
-      streamOffsets.push({
-        dx, dz,
-        alt: isUpper ? 0.65 + (r % 2) * 0.22 : 0.45 + (c % 2) * 0.18,
-        isUpper
-      });
-    }
-  }
-
-  const needleGeom = new THREE.ConeGeometry(0.075, 0.30, 8);
-  const backingGeom = new THREE.ConeGeometry(0.098, 0.34, 8);
-  const darkBackMat = new THREE.MeshBasicMaterial({ color: 0x070d19, transparent: true, opacity: 0.78 });
-  const underMat = new THREE.MeshBasicMaterial({ color: 0x070d19, transparent: true, opacity: 0.52 });
-
-  streamOffsets.forEach((st, idx) => {
-    const dirVec = st.isUpper ? sumNode.windDirVec : baseNode.windDirVec;
-    const spd = st.isUpper ? sumWind : baseWind;
-    const colHex = new THREE.Color(st.isUpper ? sumStyle.color : baseStyle.color).getHex();
-
-    const pts = [];
-    for (let s = 0; s <= 10; s++) {
-      const t = (s / 10) - 0.5;
-      const px = st.dx + dirVec.x * t * 3.8;
-      const pz = st.dz + dirVec.z * t * 3.8;
-      const py = sampleTerrainY(px, pz, dem, minM, verticalScale) + st.alt + 0.18;
-      pts.push(new THREE.Vector3(px, py, pz));
-    }
-
-    const curve = new THREE.CatmullRomCurve3(pts);
-    scene3D.dynamicGroup.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.026, 5, false), underMat));
-    scene3D.dynamicGroup.add(new THREE.Mesh(
-      new THREE.TubeGeometry(curve, 18, 0.018, 5, false),
-      new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.68 })
-    ));
-
-    const dartGroup = new THREE.Group();
-    const backCone = new THREE.Mesh(backingGeom, darkBackMat);
-    backCone.position.y = -0.01;
-    const dart = new THREE.Mesh(needleGeom, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.96 }));
-    dartGroup.add(backCone);
-    dartGroup.add(dart);
-    scene3D.dynamicGroup.add(dartGroup);
-
-    scene3D.animatedItems.push({
-      type: "streamer",
-      mesh: dartGroup,
-      curve,
-      progress: (idx * 0.173) % 1,
-      speedFactor: Math.max(0.24, Math.min(1.08, spd / 32))
-    });
-  });
-
-  // 5. Full-Scene Volumetric 3D Snow / Sleet / Rain Field (THREE.Points) & Summit Fog Banks
-  if (sumWx.precipType && sumWx.precipType !== "none") {
-    const isSnow = sumWx.precipType === "snow";
-    const isSleet = sumWx.precipType === "sleet";
-    const count = isSnow
-      ? (sumWx.rate === "HEAVY" ? 420 : sumWx.rate === "MOD" ? 260 : 140)
-      : (sumWx.rate === "HEAVY" ? 280 : 160);
-
-    const positions = new Float32Array(count * 3);
-    for (let k = 0; k < count; k++) {
-      positions[k * 3]     = (Math.random() - 0.5) * 18;
-      positions[k * 3 + 1] = Math.random() * 9.5 + 0.2;
-      positions[k * 3 + 2] = (Math.random() - 0.5) * 18;
-    }
-    const pGeom = new THREE.BufferGeometry();
-    pGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-
-    const pMat = new THREE.PointsMaterial({
-      color: isSnow ? 0xe8f9ff : isSleet ? 0xffb366 : 0x56ccf2,
-      map: isSnow ? getSnowSpriteTexture() : null,
-      size: isSnow ? (sumWx.rate === "HEAVY" ? 0.34 : 0.26) : 0.16,
-      transparent: true,
-      opacity: isSnow ? 0.88 : 0.72,
-      depthWrite: false
-    });
-
-    const points = new THREE.Points(pGeom, pMat);
-    scene3D.dynamicGroup.add(points);
-
-    const windFactor = Math.max(0.5, sumWind / 18);
-    scene3D.animatedItems.push({
-      type: "precipCloud",
-      geometry: pGeom,
-      count,
-      fallSpeed: isSnow ? (sumWx.rate === "HEAVY" ? 1.85 : 1.25) : 5.4,
-      driftX: sumNode.windDirVec.x * windFactor * (isSnow ? 1.5 : 2.2),
-      driftZ: sumNode.windDirVec.z * windFactor * (isSnow ? 1.5 : 2.2),
-      sway: isSnow ? 0.55 : 0.08
-    });
-  }
-
-  if (sumWx.sky === "fog" || sumWx.sky === "storm") {
-    const puffCount = sumWx.sky === "fog" ? 8 : 5;
-    const puffMat = new THREE.MeshBasicMaterial({
-      color: sumWx.sky === "fog" ? 0xdbeafe : 0x64748b,
-      transparent: true,
-      opacity: sumWx.sky === "fog" ? 0.24 : 0.22,
-      depthWrite: false
-    });
-    for (let f = 0; f < puffCount; f++) {
-      const ang = (f / puffCount) * Math.PI * 2;
-      const rad = 1.1 + (f % 3) * 1.25;
-      const ox = sumNode.xz.x + Math.cos(ang) * rad;
-      const oz = sumNode.xz.z + Math.sin(ang) * rad;
-      const oy = sumNode.groundY + 1.05 + (f % 2) * 0.45;
-      const puffGeom = new THREE.SphereGeometry(0.95 + (f % 3) * 0.3, 12, 10);
-      puffGeom.scale(1.65, 0.42, 1.35);
-      const puff = new THREE.Mesh(puffGeom, puffMat);
-      puff.position.set(ox, oy, oz);
-      scene3D.dynamicGroup.add(puff);
-      scene3D.animatedItems.push({
-        type: "fogDrift",
-        mesh: puff,
-        originX: ox,
-        originZ: oz,
-        phase: f * 1.1
-      });
-    }
-  }
-
-  // 6. Exact OpenStreetMap 3D Ski Lifts (Elevated Haul Cables + 3D Pylon Towers + Toggleable Lift Names)
+  // 3. Exact OpenStreetMap 3D Ski Lifts (Elevated Haul Cables + 3D Pylon Towers + Toggleable Lift Names)
   const osmLifts = (window.STATIC_LIFTS_DATA && window.STATIC_LIFTS_DATA[resort.id]) || [];
   if (osmLifts.length) {
     const pylonMat = new THREE.MeshBasicMaterial({ color: 0xffb36b, transparent: true, opacity: 0.65 });
@@ -2479,7 +3448,7 @@ async function renderMountainProfileOverlay(dataPack) {
         transparent: true,
         opacity: isSignature ? 0.80 : 0.72
       });
-      scene3D.dynamicGroup.add(new THREE.Mesh(
+      scene3D.terrainGroup.add(new THREE.Mesh(
         new THREE.TubeGeometry(liftCurve, segs, isSignature ? 0.032 : 0.023, 6, false),
         cableMat
       ));
@@ -2497,13 +3466,13 @@ async function renderMountainProfileOverlay(dataPack) {
         const postGeom = new THREE.CylinderGeometry(postR * 0.75, postR, postH, 6);
         const post = new THREE.Mesh(postGeom, isTerminal ? termMat : pylonMat);
         post.position.set(p.x, p.gy + postH / 2 - 0.02, p.z);
-        scene3D.dynamicGroup.add(post);
+        scene3D.terrainGroup.add(post);
 
         if (!isTerminal) {
           const armGeom = new THREE.BoxGeometry(0.10, 0.016, 0.020);
           const arm = new THREE.Mesh(armGeom, pylonMat);
           arm.position.set(p.x, p.y, p.z);
-          scene3D.dynamicGroup.add(arm);
+          scene3D.terrainGroup.add(arm);
         }
       }
 
@@ -2520,7 +3489,7 @@ async function renderMountainProfileOverlay(dataPack) {
     });
   }
 
-  // 7. Peak & Base Markers + Projected 3D Labels
+  // 4. Peak & Base Markers + Projected 3D Labels
   if (resort.geoFeatures && resort.geoFeatures.peaks) {
     resort.geoFeatures.peaks.forEach((pk) => {
       const xz = latLonToSceneXZ(pk.lat, pk.lon, dem);
@@ -2531,13 +3500,18 @@ async function renderMountainProfileOverlay(dataPack) {
         new THREE.MeshBasicMaterial({ color: pkColorHex })
       );
       dot.position.set(xz.x, gy + 0.12, xz.z);
-      scene3D.dynamicGroup.add(dot);
+      scene3D.terrainGroup.add(dot);
 
       const labelClass = pk.type === "base" ? "label-3d-base" : "label-3d-peak";
       const yOffset = pk.type === "base" ? 0.15 : 0.42;
       register3DLabel(pk.name, new THREE.Vector3(xz.x, gy + yOffset, xz.z), labelClass, pk.color, pk.type === "peak" ? 1 : 5);
     });
   }
+
+  // 5. Render initial Live 3D weather layers & prime self-contained playback frames
+  apply3DWeatherState(sumCur, baseCur, { isPlayback: false, isPlaying: false, isNight: false });
+  mapPlayback.frames = buildMapPlaybackFrames(dataPack, mapPlayback.dayOffset, mapPlayback.windowMode);
+  syncPlaybackControlsUI();
 
   if (scene3D.syncSize) scene3D.syncSize();
   scene3D.orbit.currentResort = resort;

@@ -225,9 +225,39 @@
           <canvas id="atmosphere-fg-canvas"></canvas>
           <!-- Projected peak/base markers -->
           <div id="labels-3d-layer"></div>
+          <!-- Crystal-clear Forecast Playback Timestamp Pill (hidden when Live) -->
+          <div class="playback-status-pill hidden" id="playback-status-pill">
+            <span class="playback-dot" id="playback-dot"></span>
+            <span id="playback-status-text">FORECAST PLAYBACK • TODAY 10:00 AM</span>
+          </div>
           <!-- Summit/Base HUD cards & Wind Compass -->
           <div class="hud-3d-overlay" id="hud-3d-overlay"></div>
         </div>
+
+        <!-- Compact 3D Weather Playback Timeline Bar (Self-contained on 3D Map) -->
+        <div class="map-playback-bar" id="map-playback-bar">
+          <div class="playback-controls-left">
+            <button class="playback-play-btn" id="playback-play-btn" onclick="toggleMapPlayback()" title="Play or pause weather timeline on the 3D map">&#9654; Play</button>
+            <div class="ski-day-switch" role="group" aria-label="Playback day">
+              <button class="topo-mini-btn active" id="pb-day-0" onclick="setPlaybackDay(0)">Today</button>
+              <button class="topo-mini-btn" id="pb-day-1" onclick="setPlaybackDay(1)">Tomorrow</button>
+            </div>
+            <div class="ski-day-switch" role="group" aria-label="Playback window">
+              <button class="topo-mini-btn active" id="pb-win-ski" onclick="setPlaybackWindow('ski')">8a–4p</button>
+              <button class="topo-mini-btn" id="pb-win-24h" onclick="setPlaybackWindow('24h')">24h</button>
+            </div>
+          </div>
+          <div class="playback-scrubber-wrap">
+            <span class="pb-bound-lbl" id="pb-start-lbl">8a</span>
+            <input type="range" id="playback-slider" class="playback-slider" min="0" max="8" step="0.05" value="0" aria-label="Scrub forecast hour on 3D map" oninput="onPlaybackScrub(this.value)" />
+            <span class="pb-bound-lbl" id="pb-end-lbl">4p</span>
+          </div>
+          <div class="playback-controls-right">
+            <span class="pb-time-readout is-live" id="pb-time-readout">&#9679; LIVE</span>
+            <button class="topo-mini-btn pb-live-btn hidden" id="pb-live-btn" onclick="resetMapPlaybackToLive()">Live</button>
+          </div>
+        </div>
+
         <!-- Understated Wind Intensity & Map Legend tucked quietly below the 3D map -->
         <div class="stage-footer-legend">
           <div class="wind-legend">
