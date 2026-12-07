@@ -831,6 +831,7 @@ button.secondary-btn:hover {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 5px 12px;
+  min-width: 138px;
   min-height: 32px;
   border-radius: 6px;
   border: 1.5px solid var(--cyan);
@@ -2335,6 +2336,7 @@ footer {
   .playback-live-btn,
   .playback-play-btn {
     width: 100%;
+    min-width: 0;
     min-height: 36px;
     padding: 6px 8px;
     font-size: 0.72rem;
