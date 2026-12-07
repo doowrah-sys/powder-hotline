@@ -1,12 +1,12 @@
-const CACHE_NAME = "powder-hotline-shell-v11";
+const CACHE_NAME = "powder-hotline-shell-v12";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
-  "./assets/styles.css",
+  "./assets/styles.css?v=12",
   "./assets/dem-data.js",
   "./assets/mock-data.js",
-  "./assets/app.js",
+  "./assets/app.js?v=12",
   "./assets/icon.svg",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
@@ -47,21 +47,18 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Same-origin app shell: stale-while-revalidate for instant mobile startup
+  // Same-origin app shell: network-first (with instant cache fallback offline) so desktop & mobile never mix old/new JS & HTML
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(event.request).then((cached) => {
-        const net = fetch(event.request)
-          .then((resp) => {
-            if (resp && resp.ok) {
-              const copy = resp.clone();
-              caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
-            }
-            return resp;
-          })
-          .catch(() => cached);
-        return cached || net;
-      })
+      fetch(event.request)
+        .then((resp) => {
+          if (resp && resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+          }
+          return resp;
+        })
+        .catch(() => caches.match(event.request))
     );
   }
 });

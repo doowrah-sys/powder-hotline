@@ -756,27 +756,88 @@ button.secondary-btn:hover {
   border-top: 1px solid var(--border);
 }
 
-.playback-controls-left {
-  display: flex;
+.playback-primary-btns {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+.playback-mode-switches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.playback-live-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 5px 11px;
+  min-height: 32px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(0, 245, 160, 0.55);
+  background: rgba(0, 245, 160, 0.10);
+  color: var(--mint);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.playback-live-btn:hover {
+  border-color: var(--mint);
+  background: rgba(0, 245, 160, 0.24);
+  color: #ffffff;
+}
+
+.playback-live-btn.is-active {
+  border-color: var(--mint);
+  background: rgba(0, 245, 160, 0.24);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(0, 245, 160, 0.24);
+}
+
+.playback-live-btn.is-return {
+  border-color: var(--mint);
+  background: rgba(0, 245, 160, 0.16);
+  color: #a7f3d0;
+  box-shadow: 0 0 10px rgba(0, 245, 160, 0.16);
+}
+
+.pb-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 7px var(--mint);
+  flex-shrink: 0;
 }
 
 .playback-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   font-family: 'Chakra Petch', sans-serif;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 5px 12px;
-  min-height: 30px;
+  min-height: 32px;
   border-radius: 6px;
   border: 1.5px solid var(--cyan);
-  background: rgba(0, 229, 255, 0.14);
+  background: rgba(0, 229, 255, 0.12);
   color: var(--cyan);
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: all 0.15s ease;
   white-space: nowrap;
 }
 
@@ -787,13 +848,21 @@ button.secondary-btn:hover {
 
 .playback-play-btn.is-playing {
   border-color: var(--gold);
-  background: rgba(255, 209, 102, 0.18);
+  background: rgba(255, 209, 102, 0.22);
   color: var(--gold);
+  box-shadow: 0 0 12px rgba(255, 209, 102, 0.22);
+}
+
+.playback-play-btn.is-paused {
+  border-color: var(--cyan);
+  background: rgba(0, 229, 255, 0.22);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.18);
 }
 
 .playback-scrubber-wrap {
-  flex: 1 1 200px;
-  min-width: 140px;
+  flex: 1 1 180px;
+  min-width: 120px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -824,31 +893,17 @@ button.secondary-btn:hover {
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.72rem;
   font-weight: 700;
-  padding: 4px 8px;
+  padding: 4px 9px;
   border-radius: 5px;
   background: rgba(9, 15, 28, 0.85);
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 209, 102, 0.45);
   color: var(--gold);
   white-space: nowrap;
 }
 
 .pb-time-readout.is-live {
   color: var(--mint);
-  border-color: rgba(0, 245, 160, 0.35);
-}
-
-.pb-live-btn {
-  border: 1px solid rgba(0, 245, 160, 0.5);
-  background: rgba(0, 245, 160, 0.12);
-  color: var(--mint);
-  border-radius: 5px;
-  padding: 4px 8px;
-  min-height: 28px;
-}
-
-.pb-live-btn:hover {
-  background: rgba(0, 245, 160, 0.24);
-  color: #ffffff;
+  border-color: rgba(0, 245, 160, 0.38);
 }
 
 /* Smooth twilight/night transitions (keeps HUD & timestamp pill razor sharp) */
@@ -2270,17 +2325,30 @@ footer {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .playback-controls-left {
+  .playback-primary-btns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     width: 100%;
-    justify-content: space-between;
+    gap: 8px;
+    order: 1;
+  }
+  .playback-live-btn,
+  .playback-play-btn {
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 8px;
+    font-size: 0.72rem;
+  }
+  .playback-mode-switches {
+    order: 2;
+    gap: 6px;
+  }
+  .playback-controls-right {
+    order: 2;
+    margin-left: auto;
   }
   .playback-scrubber-wrap {
     flex: 1 1 100%;
-    order: 2;
-  }
-  .playback-controls-right {
-    width: 100%;
-    justify-content: space-between;
     order: 3;
   }
   .snow-history-boxes { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

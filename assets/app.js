@@ -2456,18 +2456,37 @@ function buildMapPlaybackFrames(dataPack, dayOffset, windowMode) {
   if (!dataPack || !dataPack.elevData) return [];
   const targetDate = new Date();
   targetDate.setDate(targetDate.getDate() + (dayOffset === 1 ? 1 : 0));
-  const dateStr = getLocalDateStr(targetDate);
+  let dateStr = getLocalDateStr(targetDate);
   const dayTag = dayOffset === 1 ? "TOMORROW" : "TODAY";
   const dayShort = dayOffset === 1 ? "Tmrw" : "Today";
 
   const sumPack = dataPack.elevData.summit;
   const basePack = dataPack.elevData.base;
-  const sumH = (sumPack.rrfs && sumPack.rrfs.hourly && sumPack.rrfs.hourly.time && sumPack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
+  let sumH = (sumPack.rrfs && sumPack.rrfs.hourly && sumPack.rrfs.hourly.time && sumPack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
     ? sumPack.rrfs.hourly : sumPack.gfs.hourly;
-  const baseH = (basePack.rrfs && basePack.rrfs.hourly && basePack.rrfs.hourly.time && basePack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
+  let baseH = (basePack.rrfs && basePack.rrfs.hourly && basePack.rrfs.hourly.time && basePack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
     ? basePack.rrfs.hourly : basePack.gfs.hourly;
   const gfsSumH = sumPack.gfs.hourly;
   const gfsBaseH = basePack.gfs.hourly;
+
+  // Fallback if cached/snapshot feed doesn't contain local system date (e.g. stale cache or timezone edge)
+  const hasDateInFeed = (sumH && sumH.time && sumH.time.some((t) => t && t.startsWith(dateStr)))
+    || (gfsSumH && gfsSumH.time && gfsSumH.time.some((t) => t && t.startsWith(dateStr)));
+  if (!hasDateInFeed && gfsSumH && Array.isArray(gfsSumH.time) && gfsSumH.time.length) {
+    const uniqueDates = [];
+    for (let i = 0; i < gfsSumH.time.length; i++) {
+      const d = gfsSumH.time[i] ? gfsSumH.time[i].slice(0, 10) : "";
+      if (d && uniqueDates[uniqueDates.length - 1] !== d) uniqueDates.push(d);
+    }
+    const fallbackIdx = Math.min(uniqueDates.length - 1, Math.max(0, uniqueDates.length >= 4 ? 2 + (dayOffset === 1 ? 1 : 0) : (dayOffset === 1 ? 1 : 0)));
+    if (uniqueDates[fallbackIdx]) {
+      dateStr = uniqueDates[fallbackIdx];
+      sumH = (sumPack.rrfs && sumPack.rrfs.hourly && sumPack.rrfs.hourly.time && sumPack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
+        ? sumPack.rrfs.hourly : sumPack.gfs.hourly;
+      baseH = (basePack.rrfs && basePack.rrfs.hourly && basePack.rrfs.hourly.time && basePack.rrfs.hourly.time.some((t) => t && t.startsWith(dateStr)))
+        ? basePack.rrfs.hourly : basePack.gfs.hourly;
+    }
+  }
 
   const startHr = windowMode === "24h" ? 0 : 8;
   const endHr = windowMode === "24h" ? 23 : 16;
@@ -2563,7 +2582,7 @@ function stopMapPlaybackTimer() {
   mapPlayback.endHoldSec = 0;
 }
 
-function syncPlaybackControlsUI(sampleOverride = null) {
+function syncPlaybackControlsUI(sampleOverride = null, uiOpts = {}) {
   const playBtn = document.getElementById("playback-play-btn");
   const d0 = document.getElementById("pb-day-0");
   const d1 = document.getElementById("pb-day-1");
@@ -2590,13 +2609,29 @@ function syncPlaybackControlsUI(sampleOverride = null) {
     slider.min = "0";
     slider.max = String(maxIdx);
     slider.step = "0.05";
-    slider.value = String(Math.min(mapPlayback.pos, maxIdx).toFixed(2));
+    if (!uiOpts.skipSliderSync) {
+      slider.value = String(Math.min(mapPlayback.pos, maxIdx).toFixed(2));
+    }
     slider.disabled = mapPlayback.frames.length === 0;
   }
 
   if (playBtn) {
-    playBtn.innerHTML = mapPlayback.playing ? "&#10074;&#10074; Pause" : "&#9654; Play";
+    if (mapPlayback.playing) {
+      playBtn.innerHTML = "&#10074;&#10074; Pause";
+    } else if (mapPlayback.active) {
+      playBtn.innerHTML = "&#9654; Resume";
+    } else {
+      playBtn.innerHTML = "&#9654; Play Forecast";
+    }
     playBtn.classList.toggle("is-playing", mapPlayback.playing);
+    playBtn.classList.toggle("is-paused", mapPlayback.active && !mapPlayback.playing);
+  }
+
+  // Always-visible, unmistakable "Current Conditions" button right beside Play Forecast
+  if (liveBtn) {
+    liveBtn.classList.toggle("is-active", !mapPlayback.active);
+    liveBtn.classList.toggle("is-return", mapPlayback.active);
+    liveBtn.setAttribute("aria-pressed", String(!mapPlayback.active));
   }
 
   const sample = mapPlayback.active ? (sampleOverride || getInterpolatedPlaybackSample(mapPlayback.pos)) : null;
@@ -2605,12 +2640,11 @@ function syncPlaybackControlsUI(sampleOverride = null) {
       readout.textContent = `${sample.dayShort} ${sample.shortTime}`;
       readout.classList.remove("is-live");
     } else {
-      readout.innerHTML = "&#9679; LIVE";
+      readout.innerHTML = "&#9679; LIVE NOW";
       readout.classList.add("is-live");
     }
   }
 
-  if (liveBtn) liveBtn.classList.toggle("hidden", !mapPlayback.active);
   if (pill) {
     pill.classList.toggle("hidden", !sample);
     if (sample && pillText) {
@@ -3143,7 +3177,7 @@ function apply3DWeatherState(sumCur, baseCur, opts = {}) {
   }
 }
 
-function renderActivePlaybackFrame(smooth = true) {
+function renderActivePlaybackFrame(smooth = true, uiOpts = {}) {
   if (!activeStageContext || !mapPlayback.frames.length) return;
   const maxIdx = mapPlayback.frames.length - 1;
   mapPlayback.pos = Math.max(0, Math.min(maxIdx, mapPlayback.pos));
@@ -3156,7 +3190,7 @@ function renderActivePlaybackFrame(smooth = true) {
     nightFactor: sample.nightFactor,
     smooth
   });
-  syncPlaybackControlsUI(sample);
+  syncPlaybackControlsUI(sample, uiOpts);
 }
 
 // Called every frame from Three.js requestAnimationFrame loop for buttery 60fps time-lapse!
@@ -3236,7 +3270,7 @@ function onPlaybackScrub(val) {
   mapPlayback.active = true;
   const parsed = parseFloat(val);
   mapPlayback.pos = Math.max(0, Math.min(mapPlayback.frames.length - 1, isNaN(parsed) ? 0 : parsed));
-  renderActivePlaybackFrame(true);
+  renderActivePlaybackFrame(true, { skipSliderSync: true });
 }
 
 function setPlaybackDay(offset) {
@@ -3289,6 +3323,8 @@ function resetMapPlaybackToLive(skipRender = false) {
   stopMapPlaybackTimer();
   mapPlayback.active = false;
   mapPlayback.pos = 0;
+  mapPlayback.lastStampKey = "";
+  mapPlayback.lastApplySec = 0;
   if (!skipRender && activeStageContext) {
     const sumPack = activeStageContext.dataPack.elevData.summit;
     const basePack = activeStageContext.dataPack.elevData.base;

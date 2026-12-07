@@ -21,7 +21,7 @@
   <meta property="og:description" content="Live 3D mountain weather & 5-day ski advisor for Cannon Mountain, Waterville Valley, and Bretton Woods, NH." />
   <meta property="og:type" content="website" />
 
-  <link rel="stylesheet" href="./assets/styles.css" />
+  <link rel="stylesheet" href="./assets/styles.css?v=12" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js';document.head.appendChild(s);"></script>
 </head>
 <body>
@@ -236,15 +236,18 @@
 
         <!-- Compact 3D Weather Playback Timeline Bar (Self-contained on 3D Map) -->
         <div class="map-playback-bar" id="map-playback-bar">
-          <div class="playback-controls-left">
-            <button class="playback-play-btn" id="playback-play-btn" onclick="toggleMapPlayback()" title="Play or pause weather timeline on the 3D map">&#9654; Play</button>
+          <div class="playback-primary-btns">
+            <button type="button" class="playback-live-btn is-active" id="pb-live-btn" onclick="resetMapPlaybackToLive()" title="Show live current mountain conditions on the 3D map"><span class="pb-live-dot" aria-hidden="true"></span>Current Conditions</button>
+            <button type="button" class="playback-play-btn" id="playback-play-btn" onclick="toggleMapPlayback()" title="Play or pause forecast weather timeline on the 3D map">&#9654; Play Forecast</button>
+          </div>
+          <div class="playback-mode-switches">
             <div class="ski-day-switch" role="group" aria-label="Playback day">
-              <button class="topo-mini-btn active" id="pb-day-0" onclick="setPlaybackDay(0)">Today</button>
-              <button class="topo-mini-btn" id="pb-day-1" onclick="setPlaybackDay(1)">Tomorrow</button>
+              <button type="button" class="topo-mini-btn active" id="pb-day-0" onclick="setPlaybackDay(0)">Today</button>
+              <button type="button" class="topo-mini-btn" id="pb-day-1" onclick="setPlaybackDay(1)">Tomorrow</button>
             </div>
             <div class="ski-day-switch" role="group" aria-label="Playback window">
-              <button class="topo-mini-btn active" id="pb-win-ski" onclick="setPlaybackWindow('ski')">8a–4p</button>
-              <button class="topo-mini-btn" id="pb-win-24h" onclick="setPlaybackWindow('24h')">24h</button>
+              <button type="button" class="topo-mini-btn active" id="pb-win-ski" onclick="setPlaybackWindow('ski')">8a–4p</button>
+              <button type="button" class="topo-mini-btn" id="pb-win-24h" onclick="setPlaybackWindow('24h')">24h</button>
             </div>
           </div>
           <div class="playback-scrubber-wrap">
@@ -253,8 +256,7 @@
             <span class="pb-bound-lbl" id="pb-end-lbl">4p</span>
           </div>
           <div class="playback-controls-right">
-            <span class="pb-time-readout is-live" id="pb-time-readout">&#9679; LIVE</span>
-            <button class="topo-mini-btn pb-live-btn hidden" id="pb-live-btn" onclick="resetMapPlaybackToLive()">Live</button>
+            <span class="pb-time-readout is-live" id="pb-time-readout">&#9679; LIVE NOW</span>
           </div>
         </div>
 
@@ -619,6 +621,6 @@
   <!-- Classic script tags work identically over local file:// AND http:// / GitHub Pages -->
   <script src="./assets/dem-data.js"></script>
   <script src="./assets/mock-data.js"></script>
-  <script src="./assets/app.js"></script>
+  <script src="./assets/app.js?v=12"></script>
 </body>
 </html>
